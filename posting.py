@@ -36,7 +36,7 @@ def set_alert_channel(
     channel: discord.abc.GuildChannel,
     user: discord.abc.User | discord.Member,
 ) -> tuple[bool, str]:
-    """Validate permissions, persist channel, return (ok, message)."""
+    """Validate permissions, persist default auto channel, return (ok, message)."""
     if not isinstance(channel, discord.TextChannel):
         return False, "Please choose a **text** channel."
 
@@ -49,14 +49,45 @@ def set_alert_channel(
 
     storage.set_guild_channel(guild.id, channel.id)
     log.info(
-        "Guild %s configured channel %s by %s",
+        "Guild %s configured default channel %s by %s",
         guild.id,
         channel.id,
         user,
     )
     return (
         True,
-        f"UOD alerts for **{guild.name}** will be posted in {channel.mention}.",
+        f"Default auto messages for **{guild.name}** will be posted in "
+        f"{channel.mention}. UOD and weather use this unless you set an override.",
+    )
+
+
+def set_uod_alert_channel(
+    guild: discord.Guild,
+    channel: discord.abc.GuildChannel,
+    user: discord.abc.User | discord.Member,
+) -> tuple[bool, str]:
+    """Validate permissions, persist UOD override channel, return (ok, message)."""
+    if not isinstance(channel, discord.TextChannel):
+        return False, "Please choose a **text** channel."
+
+    if not bot_can_post(guild, channel):
+        return (
+            False,
+            f"I need **Send Messages** and **Embed Links** in {channel.mention}. "
+            "Please fix my permissions and try again.",
+        )
+
+    storage.set_uod_channel(guild.id, channel.id)
+    log.info(
+        "Guild %s configured UOD channel %s by %s",
+        guild.id,
+        channel.id,
+        user,
+    )
+    return (
+        True,
+        f"UOD alerts for **{guild.name}** will be posted in {channel.mention} "
+        "(overrides the default channel). Clear it in `/setup` to use the default.",
     )
 
 
@@ -86,7 +117,7 @@ def set_weather_alert_channel(
     return (
         True,
         f"Weather alerts for **{guild.name}** will be posted in {channel.mention} "
-        "(overrides the UOD channel). Change it again in `/setup` or with "
+        "(overrides the default channel). Change it again in `/setup` or with "
         "`/weather channel`.",
     )
 
@@ -122,10 +153,21 @@ async def broadcast_uod(
     src: str,
     *,
     retrieved_at: str | None = None,
+    respect_sleeptime: bool = False,
 ) -> int:
-    """Post UOD embed to every configured guild channel. Returns success count."""
+    """Post UOD embed to every configured guild channel. Returns success count.
+
+    When ``respect_sleeptime`` is True (automatic change alerts), guilds currently
+    in a sleeptime window are skipped. User-triggered broadcasts pass False.
+    """
     sent = 0
     for guild_id, channel_id in storage.iter_alert_channels():
+        if respect_sleeptime and storage.is_in_sleeptime(guild_id):
+            log.info(
+                "UOD change alert skipped (sleeptime) for guild %s",
+                guild_id,
+            )
+            continue
         ok = await send_uod_to_channel(
             channel_id,
             title,
@@ -181,10 +223,30 @@ async def broadcast_weather(
     flag: dict | None = None,
     temp_high: int | None = None,
     temp_low: int | None = None,
+    respect_sleeptime: bool = False,
 ) -> int:
-    """Post weather alert to every weather-enabled guild channel. Returns success count."""
+    """Post weather alert to every weather-enabled guild channel. Returns success count.
+
+    When ``respect_sleeptime`` is True (automatic threat alerts), guilds in a
+    sleeptime window are skipped and already-notified guilds for this threat
+    episode are not re-alerted. Call again while the threat stays active to
+    catch guilds leaving sleeptime. User-triggered sends pass False.
+    """
     sent = 0
+    newly_notified: list[int] = []
+    already = (
+        storage.get_weather_notified_guild_ids() if respect_sleeptime else set()
+    )
     for guild_id, channel_id in storage.iter_weather_targets():
+        if respect_sleeptime:
+            if guild_id in already:
+                continue
+            if storage.is_in_sleeptime(guild_id):
+                log.info(
+                    "Weather alert skipped (sleeptime) for guild %s",
+                    guild_id,
+                )
+                continue
         ok = await send_weather_to_channel(
             channel_id,
             kinds,
@@ -196,10 +258,14 @@ async def broadcast_weather(
         )
         if ok:
             sent += 1
+            if respect_sleeptime:
+                newly_notified.append(guild_id)
         else:
             log.warning(
                 "Weather channel %s for guild %s is unreachable or send failed",
                 channel_id,
                 guild_id,
             )
+    if newly_notified:
+        storage.mark_weather_guilds_notified(newly_notified)
     return sent

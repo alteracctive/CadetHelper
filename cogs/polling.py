@@ -64,7 +64,12 @@ class PollingCog(commands.Cog):
 
         retrieved_at = storage.set_last_uod(src, title)
         log.info("UOD changed to: %s (%s)", title, src)
-        await broadcast_uod(title, src, retrieved_at=retrieved_at)
+        await broadcast_uod(
+            title,
+            src,
+            retrieved_at=retrieved_at,
+            respect_sleeptime=True,
+        )
 
     @check_uod.before_loop
     async def before_check_uod(self) -> None:
@@ -91,8 +96,22 @@ class PollingCog(commands.Cog):
                 and s["minute"] == minute
                 for s in target["auto_schedules"]
             )
-            if matched:
-                due.append(target)
+            if not matched:
+                continue
+            if storage.is_in_sleeptime(
+                target["guild_id"],
+                now,
+                periods=target.get("sleeptime_periods"),
+            ):
+                # Consume the minute so the quiet slot is not retried mid-minute.
+                storage.set_last_auto_fire(target["guild_id"], fire_key)
+                log.info(
+                    "Scheduled auto UOD skipped (sleeptime) for guild %s at %s CT",
+                    target["guild_id"],
+                    fire_key,
+                )
+                continue
+            due.append(target)
 
         if not due:
             return
@@ -183,13 +202,14 @@ class PollingCog(commands.Cog):
                 threat["kinds"],
                 threat["summary"],
             )
-            return
+        else:
+            log.info(
+                "Weather threat onset: %s (%s)",
+                threat["kinds"],
+                threat["summary"],
+            )
 
-        log.info(
-            "Weather threat onset: %s (%s)",
-            threat["kinds"],
-            threat["summary"],
-        )
+        # Rising-edge plus catch-up for guilds that were in sleeptime at onset.
         sent = await broadcast_weather(
             threat["kinds"],
             threat["summary"],
@@ -197,8 +217,10 @@ class PollingCog(commands.Cog):
             flag=threat.get("flag"),
             temp_high=threat.get("temp_high"),
             temp_low=threat.get("temp_low"),
+            respect_sleeptime=True,
         )
-        log.info("Weather alert posted to %s channel(s)", sent)
+        if sent:
+            log.info("Weather alert posted to %s channel(s)", sent)
 
     @check_weather.before_loop
     async def before_check_weather(self) -> None:

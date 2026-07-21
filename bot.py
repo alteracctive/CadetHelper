@@ -10,6 +10,7 @@ EXTENSIONS = (
     "cogs.admin",
     "cogs.uod_cmds",
     "cogs.weather_cmds",
+    "cogs.calendar_cmds",
     "cogs.utility",
     "cogs.lifecycle",
 )

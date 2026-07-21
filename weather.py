@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -11,10 +12,11 @@ from urllib.parse import urljoin
 import aiohttp
 import discord
 from bs4 import BeautifulSoup
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from config import (
     AGGIE_MAROON,
+    CENTRAL_TZ,
     CORPS_WX_URL,
     HTTP_HEADERS,
     NWS_POINTS_URL,
@@ -24,12 +26,15 @@ from config import (
     TAMU_LON,
     WEATHER_LOOKAHEAD_MINUTES,
     WEATHER_MAP_BASE_ZOOM,
+    WEATHER_MAP_GIF_FRAME_MS,
+    WEATHER_MAP_GIF_INTERVAL_MINUTES,
     WEATHER_MAP_OUTPUT_SIZE,
     WEATHER_MAP_RADAR_ZOOM,
     WEATHER_MAP_RANGE_MILES,
     WEATHER_POP_THRESHOLD,
     log,
 )
+from embeds import widen_embed
 
 _forecast_hourly_url: str | None = None
 
@@ -454,11 +459,15 @@ async def _stitch_osm(
     cols = tx1 - tx0 + 1
     rows = ty1 - ty0 + 1
     canvas = Image.new("RGBA", (tile_size * cols, tile_size * rows))
-    for ty in range(ty0, ty1 + 1):
-        for tx in range(tx0, tx1 + 1):
-            osm_url = OSM_TILE_URL.format(z=zoom, x=tx, y=ty)
-            tile = await _fetch_png(session, osm_url)
-            canvas.paste(tile, ((tx - tx0) * tile_size, (ty - ty0) * tile_size))
+    coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+
+    async def _one(tx: int, ty: int) -> tuple[int, int, Image.Image]:
+        osm_url = OSM_TILE_URL.format(z=zoom, x=tx, y=ty)
+        tile = await _fetch_png(session, osm_url)
+        return tx, ty, tile
+
+    for tx, ty, tile in await asyncio.gather(*(_one(tx, ty) for tx, ty in coords)):
+        canvas.paste(tile, ((tx - tx0) * tile_size, (ty - ty0) * tile_size))
     return canvas
 
 
@@ -477,30 +486,221 @@ async def _stitch_radar(
     cols = tx1 - tx0 + 1
     rows = ty1 - ty0 + 1
     canvas = Image.new("RGBA", (tile_size * cols, tile_size * rows), (0, 0, 0, 0))
-    for ty in range(ty0, ty1 + 1):
-        for tx in range(tx0, tx1 + 1):
-            radar_url = f"{host}{path}/{tile_size}/{zoom}/{tx}/{ty}/2/1_1.png"
-            try:
-                tile = await _fetch_png(session, radar_url)
-            except Exception:
-                log.exception(
-                    "Radar tile failed for %s/%s/%s; leaving transparent", zoom, tx, ty
-                )
-                continue
-            canvas.paste(tile, ((tx - tx0) * tile_size, (ty - ty0) * tile_size), tile)
+    coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
+
+    async def _one(tx: int, ty: int) -> tuple[int, int, Image.Image | None]:
+        radar_url = f"{host}{path}/{tile_size}/{zoom}/{tx}/{ty}/2/1_1.png"
+        try:
+            tile = await _fetch_png(session, radar_url)
+        except Exception:
+            log.exception(
+                "Radar tile failed for %s/%s/%s; leaving transparent", zoom, tx, ty
+            )
+            return tx, ty, None
+        return tx, ty, tile
+
+    for tx, ty, tile in await asyncio.gather(*(_one(tx, ty) for tx, ty in coords)):
+        if tile is None:
+            continue
+        canvas.paste(tile, ((tx - tx0) * tile_size, (ty - ty0) * tile_size), tile)
     return canvas
 
 
-async def fetch_radar_map_png(
+def _rainviewer_frames(meta: dict[str, Any]) -> tuple[str, list[tuple[int, str]]]:
+    """Return ``(host, [(unix_time, path), ...])`` past then nowcast, deduped by time."""
+    host = str(meta.get("host") or "").rstrip("/")
+    if not host:
+        raise RuntimeError("RainViewer response missing host")
+
+    radar = meta.get("radar") if isinstance(meta.get("radar"), dict) else {}
+    frames: list[tuple[int, str]] = []
+    seen: set[int] = set()
+    for key in ("past", "nowcast"):
+        entries = radar.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                t = int(entry["time"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            path = str(entry.get("path") or "")
+            if not path or t in seen:
+                continue
+            seen.add(t)
+            frames.append((t, path))
+
+    if not frames:
+        raise RuntimeError("RainViewer response missing radar frames")
+    frames.sort(key=lambda item: item[0])
+    return host, frames
+
+
+def _expand_frames_to_interval(
+    frames: list[tuple[int, Image.Image]],
+    *,
+    interval_seconds: int,
+) -> list[tuple[int, Image.Image]]:
+    """Insert blended mid-frames so consecutive timestamps are ~``interval_seconds`` apart."""
+    if len(frames) < 2 or interval_seconds <= 0:
+        return list(frames)
+
+    out: list[tuple[int, Image.Image]] = [frames[0]]
+    for (t0, img0), (t1, img1) in zip(frames, frames[1:]):
+        gap = t1 - t0
+        if gap <= interval_seconds:
+            out.append((t1, img1))
+            continue
+        steps = max(1, round(gap / interval_seconds))
+        step = gap / steps
+        for i in range(1, steps):
+            alpha = i / steps
+            mid_t = int(round(t0 + step * i))
+            mid = Image.blend(img0.convert("RGBA"), img1.convert("RGBA"), alpha)
+            out.append((mid_t, mid))
+        out.append((t1, img1))
+    return out
+
+
+def _timestamp_font(size: int = 16) -> ImageFont.ImageFont:
+    for name in (
+        "segoeui.ttf",
+        "arial.ttf",
+        "Arial.ttf",
+        "DejaVuSans.ttf",
+        "LiberationSans-Regular.ttf",
+    ):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _format_ct_clock(unix_time: int) -> str:
+    when = datetime.fromtimestamp(unix_time, tz=timezone.utc).astimezone(CENTRAL_TZ)
+    hour = when.hour % 12 or 12
+    ampm = "AM" if when.hour < 12 else "PM"
+    return f"{hour}:{when.minute:02d} {ampm} CT"
+
+
+def _draw_frame_timestamp(
+    img: Image.Image,
+    unix_time: int,
+    *,
+    progress: float = 0.0,
+) -> Image.Image:
+    """Overlay a CT clock with a progress bar beside it (bottom-left).
+
+    ``progress`` is 0..1 across the GIF time range. Text is rasterized onto a
+    tight mask first so padding is measured from real glyph ink, not font metrics.
+    """
+    out = img.convert("RGBA")
+    label = _format_ct_clock(unix_time)
+    font = _timestamp_font(18)
+
+    # Rasterize label alone, then crop to true ink bounds for reliable padding.
+    probe = Image.new("RGBA", (280, 80), (0, 0, 0, 0))
+    ImageDraw.Draw(probe).text((16, 16), label, font=font, fill=(255, 255, 255, 255))
+    ink = probe.getbbox()
+    if ink is None:
+        return out
+    label_img = probe.crop(ink)
+    text_w, text_h = label_img.size
+
+    pad_x = 16
+    pad_y = 14
+    gap = 12
+    bar_h = 8
+    bar_w = max(110, text_w + 20)
+    tick_extra = 3
+
+    content_h = max(text_h, bar_h + tick_extra * 2)
+    box_w = pad_x + text_w + gap + bar_w + pad_x
+    box_h = pad_y + content_h + pad_y
+
+    margin = 10
+    box_x0 = margin
+    box_y0 = out.height - box_h - margin
+
+    overlay = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(overlay)
+    odraw.rounded_rectangle(
+        (0, 0, box_w - 1, box_h - 1),
+        radius=8,
+        fill=(0, 0, 0, 200),
+    )
+
+    text_x = pad_x
+    text_y = pad_y + (content_h - text_h) // 2
+    overlay.alpha_composite(label_img, (text_x, text_y))
+
+    frac = min(1.0, max(0.0, progress))
+    bar_x0 = pad_x + text_w + gap
+    bar_y0 = pad_y + (content_h - bar_h) // 2
+    bar_x1 = bar_x0 + bar_w
+    bar_y1 = bar_y0 + bar_h
+
+    odraw.rounded_rectangle(
+        (bar_x0, bar_y0, bar_x1, bar_y1),
+        radius=3,
+        fill=(255, 255, 255, 50),
+    )
+    for q in (0.25, 0.5, 0.75):
+        qx = bar_x0 + int(round(bar_w * q))
+        odraw.line(
+            (qx, bar_y0 + 1, qx, bar_y1 - 1),
+            fill=(255, 255, 255, 90),
+            width=1,
+        )
+
+    fill_w = int(round(bar_w * frac))
+    if fill_w >= bar_w:
+        odraw.rounded_rectangle(
+            (bar_x0, bar_y0, bar_x1, bar_y1),
+            radius=3,
+            fill=(0x70, 0x10, 0x10, 255),
+        )
+    elif fill_w > 0:
+        odraw.rectangle(
+            (bar_x0, bar_y0, bar_x0 + fill_w, bar_y1),
+            fill=(0x70, 0x10, 0x10, 255),
+        )
+
+    tick_x = min(max(bar_x0 + fill_w - 1, bar_x0), bar_x1 - 2)
+    odraw.rectangle(
+        (tick_x, bar_y0 - tick_extra, tick_x + 2, bar_y1 + tick_extra),
+        fill=(255, 255, 255, 255),
+    )
+
+    out.alpha_composite(overlay, (box_x0, box_y0))
+    return out
+
+
+def _compose_radar_on_osm(
+    osm_crop: Image.Image,
+    radar_crop: Image.Image,
+    *,
+    out_size: int,
+) -> Image.Image:
+    radar_aligned = radar_crop.resize(osm_crop.size, Image.Resampling.LANCZOS)
+    combined = Image.alpha_composite(osm_crop.convert("RGBA"), radar_aligned)
+    return combined.resize((out_size, out_size), Image.Resampling.LANCZOS)
+
+
+async def fetch_radar_map_gif(
     *,
     lat: float = TAMU_LAT,
     lon: float = TAMU_LON,
     range_miles: float = WEATHER_MAP_RANGE_MILES,
 ) -> bytes:
-    """Build a PNG map cropped to ``range_miles`` around campus (OSM + radar).
+    """Build an animated GIF of campus radar (~2h, 5-min steps) with CT timestamps.
 
-    OSM uses a higher zoom for detail; RainViewer radar is fetched at the free-tier
-    max zoom (7) and scaled to match so watermark tiles are avoided.
+    Uses RainViewer past frames (and nowcast when the API provides them). Native
+    frames are usually 10 minutes apart; mid-frames are alpha-blended to hit the
+    5-minute cadence. OSM is fetched once; radar tiles are fetched per frame.
     """
     tile_size = 256
     dlat, dlon = _miles_to_deg(lat, range_miles)
@@ -509,6 +709,8 @@ async def fetch_radar_map_png(
 
     base_zoom = WEATHER_MAP_BASE_ZOOM
     radar_zoom = WEATHER_MAP_RADAR_ZOOM
+    out_size = WEATHER_MAP_OUTPUT_SIZE
+    interval_seconds = WEATHER_MAP_GIF_INTERVAL_MINUTES * 60
 
     bx0, by0, bx1, by1, btx0, bty0, btx1, bty1 = _bbox_tile_window(
         north, south, east, west, base_zoom
@@ -524,14 +726,7 @@ async def fetch_radar_map_png(
             resp.raise_for_status()
             meta = await resp.json(content_type=None)
 
-    past = meta.get("radar", {}).get("past")
-    if not isinstance(past, list) or not past:
-        raise RuntimeError("RainViewer response missing radar frames")
-    last = past[-1]
-    host = str(meta.get("host") or "").rstrip("/")
-    path = str(last.get("path") or "")
-    if not host or not path:
-        raise RuntimeError("RainViewer response missing host/path")
+    host, frame_meta = _rainviewer_frames(meta)
 
     async with aiohttp.ClientSession(headers=_TILE_HEADERS) as session:
         osm_canvas = await _stitch_osm(
@@ -543,34 +738,57 @@ async def fetch_radar_map_png(
             zoom=base_zoom,
             tile_size=tile_size,
         )
-        radar_canvas = await _stitch_radar(
-            session,
-            host=host,
-            path=path,
-            tx0=rtx0,
-            ty0=rty0,
-            tx1=rtx1,
-            ty1=rty1,
-            zoom=radar_zoom,
-            tile_size=tile_size,
+        osm_crop = _crop_stitched(
+            osm_canvas, x0=bx0, y0=by0, x1=bx1, y1=by1, tx0=btx0, ty0=bty0
         )
 
-    osm_crop = _crop_stitched(
-        osm_canvas, x0=bx0, y0=by0, x1=bx1, y1=by1, tx0=btx0, ty0=bty0
-    )
-    radar_crop = _crop_stitched(
-        radar_canvas, x0=rx0, y0=ry0, x1=rx1, y1=ry1, tx0=rtx0, ty0=rty0
-    )
-    radar_aligned = radar_crop.resize(osm_crop.size, Image.Resampling.LANCZOS)
-    combined = Image.alpha_composite(osm_crop.convert("RGBA"), radar_aligned)
+        async def _radar_frame(path: str) -> Image.Image:
+            radar_canvas = await _stitch_radar(
+                session,
+                host=host,
+                path=path,
+                tx0=rtx0,
+                ty0=rty0,
+                tx1=rtx1,
+                ty1=rty1,
+                zoom=radar_zoom,
+                tile_size=tile_size,
+            )
+            radar_crop = _crop_stitched(
+                radar_canvas, x0=rx0, y0=ry0, x1=rx1, y1=ry1, tx0=rtx0, ty0=rty0
+            )
+            return _compose_radar_on_osm(osm_crop, radar_crop, out_size=out_size)
 
-    out_size = WEATHER_MAP_OUTPUT_SIZE
-    map_img = combined.resize((out_size, out_size), Image.Resampling.LANCZOS)
+        # Sequential frames share one session; tiles within a frame are parallel.
+        composed: list[tuple[int, Image.Image]] = []
+        for unix_time, path in frame_meta:
+            composed.append((unix_time, await _radar_frame(path)))
+
+    timed = _expand_frames_to_interval(composed, interval_seconds=interval_seconds)
+    t0 = timed[0][0]
+    t1 = timed[-1][0]
+    span = max(1, t1 - t0)
+    gif_frames = [
+        _draw_frame_timestamp(
+            img,
+            unix_time,
+            progress=(unix_time - t0) / span,
+        ).convert("RGB")
+        for unix_time, img in timed
+    ]
 
     buf = BytesIO()
-    map_img.convert("RGB").save(buf, format="PNG", optimize=True)
+    gif_frames[0].save(
+        buf,
+        format="GIF",
+        save_all=True,
+        append_images=gif_frames[1:],
+        duration=WEATHER_MAP_GIF_FRAME_MS,
+        loop=0,
+        optimize=True,
+        disposal=2,
+    )
     return buf.getvalue()
-
 
 def _parse_retrieved_at(value: str | None) -> datetime | None:
     if not value:
@@ -610,10 +828,12 @@ def build_weather_embed(
     if flag_block:
         description = f"{description}\n\n{flag_block}"
 
-    embed = discord.Embed(
-        title=heading,
-        description=description,
-        color=AGGIE_MAROON,
+    embed = widen_embed(
+        discord.Embed(
+            title=heading,
+            description=description,
+            color=AGGIE_MAROON,
+        )
     )
     if image_url:
         embed.set_image(url=image_url)
@@ -632,7 +852,7 @@ def build_weather_embed(
 def build_weather_show_embed(
     *,
     threat: dict[str, Any],
-    image_attachment: str = "attachment://radar.png",
+    image_attachment: str = "attachment://radar.gif",
     include_map_image: bool = True,
 ) -> discord.Embed:
     hours = WEATHER_LOOKAHEAD_MINUTES // 60
@@ -662,13 +882,13 @@ def build_weather_show_embed(
         parts.append(temp_line)
     if flag_block:
         parts.append(flag_block)
-    if include_map_image:
-        parts.append("Map: rain/storm radar within **30 miles** of campus.")
 
-    embed = discord.Embed(
-        title="Weather near Texas A&M",
-        description="\n\n".join(parts),
-        color=AGGIE_MAROON,
+    embed = widen_embed(
+        discord.Embed(
+            title="Weather near Texas A&M",
+            description="\n\n".join(parts),
+            color=AGGIE_MAROON,
+        )
     )
     if include_map_image:
         embed.set_image(url=image_attachment)

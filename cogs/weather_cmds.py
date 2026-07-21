@@ -1,4 +1,4 @@
-"""Weather slash commands: enable toggle, channel override, and show."""
+"""Weather slash commands: change toggle, channel override, and show."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from discord import app_commands
 from discord.ext import commands
 
 import storage
-from cogs.errors import send_manage_guild_error
+from cogs.errors import bot_manager_check, send_manage_guild_error
 from config import log
 from posting import set_weather_alert_channel
 from weather import (
     build_weather_show_embed,
-    fetch_radar_map_png,
+    fetch_radar_map_gif,
     fetch_weather_threat,
 )
 
@@ -29,12 +29,12 @@ class WeatherCog(commands.Cog):
         self.bot = bot
 
     @weather.command(
-        name="enable",
+        name="change",
         description="Turn campus rain/thunder alerts on or off for this server",
     )
     @app_commands.describe(enabled="True to enable weather alerts, false to disable")
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def weather_enable(
+    @bot_manager_check()
+    async def weather_change(
         self,
         interaction: discord.Interaction,
         enabled: bool,
@@ -62,7 +62,7 @@ class WeatherCog(commands.Cog):
         channel_id = storage.get_weather_channel(interaction.guild.id)
         if channel_id is None:
             await interaction.response.send_message(
-                "Set a UOD or weather alert channel with `/setup` first "
+                "Set a default or weather alert channel with `/setup` first "
                 "(or `/weather channel`).",
                 ephemeral=True,
             )
@@ -76,9 +76,9 @@ class WeatherCog(commands.Cog):
         )
         override = storage.get_weather_channel_override(interaction.guild.id)
         where = (
-            f"<#{channel_id}> (weather channel)"
+            f"<#{channel_id}> (weather override)"
             if override is not None
-            else f"<#{channel_id}> (UOD channel)"
+            else f"<#{channel_id}> (default channel)"
         )
         await interaction.response.send_message(
             f"Weather alerts enabled. Rain/thunder in the next 2 hours "
@@ -86,13 +86,13 @@ class WeatherCog(commands.Cog):
             ephemeral=True,
         )
 
-    @weather_enable.error
-    async def weather_enable_error(
+    @weather_change.error
+    async def weather_change_error(
         self,
         interaction: discord.Interaction,
         error: app_commands.AppCommandError,
     ) -> None:
-        await send_manage_guild_error(interaction, error, "weather enable")
+        await send_manage_guild_error(interaction, error, "weather change")
 
     @weather.command(
         name="channel",
@@ -101,7 +101,7 @@ class WeatherCog(commands.Cog):
     @app_commands.describe(
         channel="Text channel where weather alerts will be posted"
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @bot_manager_check()
     async def weather_channel(
         self,
         interaction: discord.Interaction,
@@ -129,7 +129,7 @@ class WeatherCog(commands.Cog):
 
     @weather.command(
         name="show",
-        description="Show campus weather outlook and a nearby rain/thunder radar map",
+        description="Show campus weather outlook and a nearby rain/thunder radar loop",
     )
     async def weather_show(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
@@ -153,13 +153,16 @@ class WeatherCog(commands.Cog):
 
         map_bytes: bytes | None = None
         try:
-            map_bytes = await fetch_radar_map_png()
+            map_bytes = await fetch_radar_map_gif()
         except Exception:
-            log.exception("Failed to build radar map for /weather show")
+            log.exception("Failed to build radar GIF for /weather show")
 
+        # Keep the embed text-only so widen_embed can set width. Discord sizes
+        # embeds with set_image to the image (often ~400px), which made /weather
+        # show narrower than other panels; attach the GIF as a normal file instead.
+        embed = build_weather_show_embed(threat=threat, include_map_image=False)
         if map_bytes:
-            embed = build_weather_show_embed(threat=threat)
-            file = discord.File(BytesIO(map_bytes), filename="radar.png")
+            file = discord.File(BytesIO(map_bytes), filename="radar.gif")
             await interaction.followup.send(
                 ephemeral=True,
                 embed=embed,
@@ -167,10 +170,8 @@ class WeatherCog(commands.Cog):
             )
             return
 
-        # Fallback without map image
-        embed = build_weather_show_embed(threat=threat, include_map_image=False)
         await interaction.followup.send(
-            "_Radar map unavailable right now._",
+            "_Radar loop unavailable right now._",
             ephemeral=True,
             embed=embed,
         )

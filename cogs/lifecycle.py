@@ -7,6 +7,7 @@ from discord.ext import commands
 
 import storage
 from config import AGGIE_MAROON, log
+from embeds import widen_embed
 
 
 async def sync_app_commands(
@@ -89,15 +90,17 @@ class LifecycleCog(commands.Cog):
         if target is None:
             return
 
-        embed = discord.Embed(
-            title="CadetHelper is ready",
-            description=(
-                "Thanks for adding me!\n\n"
-                "An admin should run **`/setup`** and pick the channel where "
-                "Uniform of the Day alerts should be posted.\n\n"
-                "Use **`/help`** anytime for a command list."
-            ),
-            color=AGGIE_MAROON,
+        embed = widen_embed(
+            discord.Embed(
+                title="CadetHelper is ready",
+                description=(
+                    "Thanks for adding me!\n\n"
+                    "An admin should run **`/setup`** and pick the channel where "
+                    "Uniform of the Day alerts should be posted.\n\n"
+                    "Use **`/help`** anytime for a command list."
+                ),
+                color=AGGIE_MAROON,
+            )
         )
         try:
             await target.send(embed=embed)

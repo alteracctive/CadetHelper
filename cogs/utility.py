@@ -9,6 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from config import AGGIE_MAROON
+from embeds import widen_embed
 
 
 class UtilityCog(commands.Cog):
@@ -28,13 +29,15 @@ class UtilityCog(commands.Cog):
         )
         rtt_ms = round((time.perf_counter() - started) * 1000)
 
-        embed = discord.Embed(
-            title="Pong",
-            description=(
-                f"WebSocket: **{ws_ms} ms**\n"
-                f"Round-trip: **{rtt_ms} ms**"
-            ),
-            color=AGGIE_MAROON,
+        embed = widen_embed(
+            discord.Embed(
+                title="Pong",
+                description=(
+                    f"WebSocket: **{ws_ms} ms**\n"
+                    f"Round-trip: **{rtt_ms} ms**"
+                ),
+                color=AGGIE_MAROON,
+            )
         )
         await interaction.edit_original_response(content=None, embed=embed)
 

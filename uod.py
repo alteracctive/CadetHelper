@@ -9,6 +9,7 @@ import discord
 from bs4 import BeautifulSoup
 
 from config import AGGIE_MAROON, HTTP_HEADERS, UOD_API, log
+from embeds import widen_embed
 
 
 def _clean(value: str | None) -> str:
@@ -59,10 +60,12 @@ def build_uod_embed(
     heading: str = "🪖 Uniform of the Day Update",
     retrieved_at: str | datetime | None = None,
 ) -> discord.Embed:
-    embed = discord.Embed(
-        title=heading,
-        description=f"Current UOD: **{title}**",
-        color=AGGIE_MAROON,
+    embed = widen_embed(
+        discord.Embed(
+            title=heading,
+            description=f"Current UOD: **{title}**",
+            color=AGGIE_MAROON,
+        )
     )
     embed.set_image(url=image_url)
     if isinstance(retrieved_at, datetime):

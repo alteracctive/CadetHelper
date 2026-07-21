@@ -7,15 +7,17 @@ from discord import app_commands
 from discord.ext import commands
 
 import storage
-from cogs.errors import send_manage_guild_error
-from config import AGGIE_MAROON, log
-from posting import broadcast_uod, set_alert_channel
+from cogs.errors import bot_manager_check, send_manage_guild_error
+from config import log
+from posting import broadcast_uod, set_alert_channel, set_uod_alert_channel
 from uod import build_uod_embed, fetch_uod
 from views import (
     AutoScheduleView,
     DailyDaysView,
+    HelpPanelView,
     auto_schedules_embed,
     daily_days_embed,
+    help_embed,
 )
 
 
@@ -33,35 +35,11 @@ class UodCog(commands.Cog):
         description="List CadetHelper commands",
     )
     async def help_command(self, interaction: discord.Interaction) -> None:
-        embed = discord.Embed(
-            title="CadetHelper help",
-            color=AGGIE_MAROON,
+        await interaction.response.send_message(
+            embed=help_embed("general"),
+            view=HelpPanelView(user_id=interaction.user.id),
+            ephemeral=True,
         )
-        embed.add_field(
-            name="Anyone",
-            value=(
-                "`/help` — this message\n"
-                "`/ping` — check bot latency\n"
-                "`/uod show` — show current UOD (private to you)\n"
-                "`/uod announce` — post current UOD in this channel\n"
-                "`/weather show` — weather settings + radar map near campus"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name="Admins (Manage Server)",
-            value=(
-                "`/setup` — choose UOD and optional weather alert channels\n"
-                "`/uod channel channel:` — quickly set the UOD alert channel\n"
-                "`/uod daily` — choose which weekdays allow auto UOD posts\n"
-                "`/uod auto` — schedule auto UOD times (Central Time)\n"
-                "`/uod_forced` — fetch live UOD from the Corps site and update storage\n"
-                "`/weather enable enabled:` — turn campus weather alerts on or off\n"
-                "`/weather channel` — set a weather channel override"
-            ),
-            inline=False,
-        )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @uod.command(
         name="show",
@@ -109,12 +87,12 @@ class UodCog(commands.Cog):
 
     @uod.command(
         name="channel",
-        description="Quickly change the channel used for UOD change alerts",
+        description="Set a UOD alert channel override (or the default if none is set)",
     )
     @app_commands.describe(
         channel="Text channel where Uniform of the Day updates will be posted"
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @bot_manager_check()
     async def uod_channel(
         self,
         interaction: discord.Interaction,
@@ -127,9 +105,15 @@ class UodCog(commands.Cog):
             )
             return
 
-        _ok, message = set_alert_channel(
-            interaction.guild, channel, interaction.user
-        )
+        # If no default channel yet, set default; otherwise set UOD override.
+        if storage.get_default_channel(interaction.guild.id) is None:
+            _ok, message = set_alert_channel(
+                interaction.guild, channel, interaction.user
+            )
+        else:
+            _ok, message = set_uod_alert_channel(
+                interaction.guild, channel, interaction.user
+            )
         await interaction.response.send_message(message, ephemeral=True)
 
     @uod_channel.error
@@ -141,10 +125,72 @@ class UodCog(commands.Cog):
         await send_manage_guild_error(interaction, error, "uod channel")
 
     @uod.command(
+        name="change",
+        description="Turn UOD change alerts on or off for this server",
+    )
+    @app_commands.describe(
+        enabled="True to post when the Uniform of the Day changes, false to skip"
+    )
+    @bot_manager_check()
+    async def uod_change(
+        self,
+        interaction: discord.Interaction,
+        enabled: bool,
+    ) -> None:
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "This command can only be used in a server.",
+                ephemeral=True,
+            )
+            return
+
+        if not enabled:
+            storage.set_uod_change_enabled(interaction.guild.id, False)
+            log.info(
+                "Guild %s disabled UOD change alerts by %s",
+                interaction.guild.id,
+                interaction.user,
+            )
+            await interaction.response.send_message(
+                "UOD change alerts disabled for this server. "
+                "Scheduled auto posts and manual commands are unchanged.",
+                ephemeral=True,
+            )
+            return
+
+        channel_id = storage.get_uod_channel(interaction.guild.id)
+        if channel_id is None:
+            await interaction.response.send_message(
+                "Set a default or UOD alert channel with `/setup` first.",
+                ephemeral=True,
+            )
+            return
+
+        storage.set_uod_change_enabled(interaction.guild.id, True)
+        log.info(
+            "Guild %s enabled UOD change alerts by %s",
+            interaction.guild.id,
+            interaction.user,
+        )
+        await interaction.response.send_message(
+            f"UOD change alerts enabled. When the Corps Uniform of the Day "
+            f"image changes, it will be posted in <#{channel_id}>.",
+            ephemeral=True,
+        )
+
+    @uod_change.error
+    async def uod_change_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ) -> None:
+        await send_manage_guild_error(interaction, error, "uod change")
+
+    @uod.command(
         name="daily",
         description="Choose which days of the week can receive scheduled auto UOD posts",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @bot_manager_check()
     async def uod_daily(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message(
@@ -153,9 +199,9 @@ class UodCog(commands.Cog):
             )
             return
 
-        if storage.get_guild_channel(interaction.guild.id) is None:
+        if storage.get_uod_channel(interaction.guild.id) is None:
             await interaction.response.send_message(
-                "Set an alert channel with `/setup` before configuring daily days.",
+                "Set a default or UOD alert channel with `/setup` before configuring daily days.",
                 ephemeral=True,
             )
             return
@@ -182,7 +228,7 @@ class UodCog(commands.Cog):
         name="auto",
         description="Schedule auto UOD posts by day and time (Central Time)",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @bot_manager_check()
     async def uod_auto(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message(
@@ -191,9 +237,9 @@ class UodCog(commands.Cog):
             )
             return
 
-        if storage.get_guild_channel(interaction.guild.id) is None:
+        if storage.get_uod_channel(interaction.guild.id) is None:
             await interaction.response.send_message(
-                "Set an alert channel with `/setup` before configuring auto schedules.",
+                "Set a default or UOD alert channel with `/setup` before configuring auto schedules.",
                 ephemeral=True,
             )
             return
@@ -220,7 +266,7 @@ class UodCog(commands.Cog):
         name="uod_forced",
         description="Fetch the live UOD from the Corps site and update stored value",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @bot_manager_check()
     async def uod_forced_command(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
 
