@@ -8,6 +8,11 @@ from discord import app_commands
 import storage
 from config import log
 
+SETUP_REQUIRED_MSG = (
+    "An admin needs to run **`/setup`** at least once before CadetHelper "
+    "can be used in this server."
+)
+
 
 class BotManagerCheckFailure(app_commands.CheckFailure):
     """Raised when the user is neither Manage Server nor a bot admin."""
@@ -40,6 +45,62 @@ def bot_manager_check():
         )
 
     return app_commands.check(predicate)
+
+
+def _top_level_command_name(interaction: discord.Interaction) -> str | None:
+    """Return the root slash-command name (e.g. ``setup``, ``uod``)."""
+    data = interaction.data
+    if isinstance(data, dict):
+        name = data.get("name")
+        if isinstance(name, str) and name:
+            return name
+    command = interaction.command
+    if command is not None:
+        qualified = command.qualified_name
+        return qualified.split(" ", 1)[0]
+    return None
+
+
+async def _reply_gate_message(interaction: discord.Interaction, message: str) -> None:
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        log.debug("Failed to send guild gate reply", exc_info=True)
+
+
+async def guild_interaction_gate(interaction: discord.Interaction) -> bool:
+    """Tree-level gate: disabled guilds stay silent; unset servers need ``/setup``.
+
+    Component/modal interactions are allowed when setup is incomplete so the
+    setup wizard itself can finish. Slash commands other than ``/setup`` are
+    blocked until setup is completed.
+    """
+    guild = interaction.guild
+    if guild is None:
+        return True
+
+    if not storage.is_interactions_enabled(guild.id):
+        # Developer kill-switch: do not acknowledge (no reply / no posts).
+        return False
+
+    is_slash = interaction.type in (
+        discord.InteractionType.application_command,
+        discord.InteractionType.autocomplete,
+    )
+    if not is_slash:
+        return True
+
+    if _top_level_command_name(interaction) == "setup":
+        return True
+
+    if not storage.is_setup_completed(guild.id):
+        await _reply_gate_message(interaction, SETUP_REQUIRED_MSG)
+        return False
+
+    return True
 
 
 async def send_manage_guild_error(

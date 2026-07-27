@@ -1,0 +1,997 @@
+
+
+
+<!DOCTYPE html>
+
+<!-- Version 6.3.13.2025
+             6.3.250113-3b2d2014 -->
+<html lang="en-US">
+<head>
+    <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <title>Map - Bus Routes</title>
+
+    
+            <script async src="https://www.googletagmanager.com/gtag/js?id=G-7HVJ5Y64TM"></script>
+        <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
+
+        const trackingIds = ["G-7HVJ5Y64TM","G-3MRZ4D3J7B"];
+        for (const trackingId of trackingIds)
+        {
+            gtag('config', trackingId);
+        }
+        </script>
+
+    <link href="/Content/CSS/sitebundle?v=DiBXGXP3wskrRDx4KwJZNUna4z7D4HkhTDtsB__2H3I1" rel="stylesheet"/>
+
+    <link href="/Content/CSS/Less/sitebundle?v=WpDzae_LlDdYQZsdyDtqlovjJ3y084sITWITbWlmVjs1" rel="stylesheet"/>
+
+    <link href="/Content/fontawesome?v=EwXBezNydSmGKbyEnKJvLKSJEPdxm2hYCVFrIoAPHeI1" rel="stylesheet"/>
+
+
+    
+<script>
+    var MyRideEnvironment = {"siteRoot":"/","culture":"en-US","ianaTimeZone":"America/Chicago"};
+</script>
+
+    
+    <link rel="manifest" href="/manifest.json">
+    <script src="https://cdn.onesignal.com/sdks/OneSignalSDK.js" async></script>
+    <script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-language/v1.0.0/mapbox-gl-language.js"></script>
+    <script>
+
+        const MapTypes = {
+            GOOGLE: 1,
+            MAPBOX: 2
+        };
+        Object.freeze(MapTypes);
+
+        var mapType = MapTypes.GOOGLE; // default google maps
+
+        var mapboxAccessKey; //JS variable
+        var mapDefaultLanguage = "en";
+        var languageControlMapbox = new MapboxLanguage({
+            defaultLanguage: mapDefaultLanguage
+        });
+
+        var OneSignal = window.OneSignal || [];
+        OneSignal.push(function() {
+            OneSignal.init({
+                appId: "651626c3-647f-4280-bc33-57ff30348615",
+                allowLocalhostAsSecureOrigin : true, //for testing
+                autoResubscribe: true,
+                notifyButton: { enable: false },
+                welcomeNotification: { disable: true }
+            });
+        });
+    </script>
+
+
+    <link href="//fonts.googleapis.com/css?family=Oswald:300,400" rel="stylesheet" type="text/css">
+    <link href="//fonts.googleapis.com/css?family=Open+Sans:300,700" rel="stylesheet" type="text/css">
+    <link href="//fonts.googleapis.com/css?family=Open+Sans+Condensed:300,300i,700" rel="stylesheet" type="text/css">
+
+    
+
+    <link href="/Files/Get/4" rel="apple-touch-icon" sizes="200x200" />
+    <link href="/Files/Get/3" rel="apple-touch-icon" sizes="100x100" />
+    <link href="/Files/Get/2" rel="icon" sizes="200x200" />
+    <link href="/Files/Get/1" rel="icon" sizes="100x100" />
+
+    
+    <link href="/Content/CSS/Less/routemap?v=fvadAbE1nu2Y6qFQv2KQ8_XkyrLnJfCwVTPv3BZC5341" rel="stylesheet"/>
+
+    <link href="/Content/CSS/Less/map-modal?v=s8J5sMP5amvYEPn7r8MihIwpUz4HhEV3UWtHsW8_nVc1" rel="stylesheet"/>
+
+
+
+    <style>
+        #myride-navbar.winter {
+            background: url( /Content/Images/banner-tile.png );
+            box-shadow: none;
+        }
+    </style>
+
+    
+    <script src="https://apis.google.com/js/api:client.js"></script>
+</head>
+<body class="">
+    <div id="body-div">
+            <nav id="myride-navbar" class="navbar navbar-fixed-top">
+                
+                <div class="navbar-header">
+                    <a href="#menu-toggle" data-target="#wrapper" id="menu-toggle" class="navbar-toggle collapsed" data-test-id="mobile-nav-toggle">
+                        <span class="sr-only">Toggle sidebar</span>
+                        <span class="icon-bar"></span>
+                        <span class="icon-bar"></span>
+                        <span class="icon-bar"></span>
+                    </a>
+                    
+                    <a href="/" class="navbar-brand" data-test-id="home-button">
+                        <span class="img-helper"></span>
+                        <img id="title-logo-image" src="/Files/Get/5" alt="" />
+                            <div class="title font">Bus Routes</div>
+                    </a>
+                </div>
+
+                
+                <div id="wrapper">
+                    <div class="blocker-screen"></div>
+                    <div id="sidebar-wrapper">
+                        <div class="nav-slideout-container" tabindex="-1">
+                            <div class="nav-slideout-body">
+                                <ul class="nav navbar-nav">
+                                    <li class="">
+                                        <a href="/" data-test-id="home-nav">
+                                            <div class="far fa-fw fa-clock" aria-hidden="true"></div>
+                                            <div class="navbar-label">Bus Times</div>
+                                        </a>
+                                    </li>
+                                    <li class="">
+                                        <a href="/TripPlanner" data-test-id="trip-plan-nav">
+                                            <div class="fa fa-fw fa-location-arrow" aria-hidden="true"></div>
+                                            <div class="navbar-label">Plan a Trip</div>
+                                        </a>
+                                    </li>
+                                    <li class="active">
+                                        <a href="/RouteMap" data-test-id="map-nav">
+                                            <div class="fa fa-fw fa-map" aria-hidden="true"></div>
+                                            <div class="navbar-label">Map</div>
+                                        </a>
+                                    </li>
+                                        <li class="">
+                                            <a href="/News" data-test-id="news-nav">
+                                                <div class="far fa-fw fa-newspaper" aria-hidden="true"></div>
+                                                <div class="navbar-label">News</div>
+                                            </a>
+                                        </li>
+                                                                                                                    <li>
+                                                <a href="https://transport.tamu.edu/Transit/howtoride.aspx" target="_blank" data-test-id="Ride Guide-nav">
+                                                    <div class="fa-fw fas fa-info-circle" aria-hidden="true"></div>
+                                                    <div class="navbar-label">Ride Guide</div>
+                                                </a>
+                                            </li>
+                                            <li>
+                                                <a href="https://transport.tamu.edu/MIS/Jobs" target="_blank" data-test-id="Employment-nav">
+                                                    <div class="fa-fw fas fa-suitcase" aria-hidden="true"></div>
+                                                    <div class="navbar-label">Employment</div>
+                                                </a>
+                                            </li>
+
+                                    <li class="" data-test-id="favorites-nav">
+                                        <a href="/Favourites" data-test-id="favorites-nav">
+                                            <div class="fa fa-fw fa-star" aria-hidden="true"></div>
+                                            <div class="navbar-label">Favorites</div>
+                                        </a>
+                                    </li>
+
+
+
+                                </ul>
+                            </div>
+                                <div id="sign-in-button" class="nav-slideout-footer btn btn-default btn-sign-in" data-bind="click: showSignInCommand, keyboardClick: showSignInCommand" tabindex="0">
+                                    <i class="fa fa-user" aria-hidden="true"></i><span>Sign In</span>
+                                </div>
+                        </div>
+                    </div>
+                </div>
+            </nav>
+        <div class="fixed-top-area">
+            <div id="site-message-banner" data-bind="visible: currentMessage, class: severityClass, with: currentMessage" role="region" style="display: none">
+                <div id="site-message-banner-content" data-bind="template: { name: templateName, if: $data }"></div>
+                <div id="site-message-banner-count" data-bind="visible: $parent.messageCount() > 1">
+                    <span id="site-message-banner-count-badge" data-bind="text: $parent.messageCountDisplay"></span>
+                </div>
+                <div id="site-message-banner-dismiss">
+                    <span id="site-message-banner-dismiss-icon" class="fa fa-times fa-lg" tabindex="0" data-bind="click: dismissCommand, keyboardClick: dismissButton" aria-label="Close" role="button"></span>
+                </div>
+            </div>
+
+                <div class="fixed-bar" role="navigation" aria-label="Navigation Menu">
+                    <div id="secondary-navbar">
+
+                        <div class="secondary-navbar secondary-navbar-right">
+                            <div class="secondary-navbar-content">
+                                <div class="secondary-navbar-triangle"></div>
+
+
+                                    <div id="navbar-account" data-bind="click: showSignInCommand, keyboardClick: showSignInCommand" role="button">
+                                        <div class="account-label">My Account:</div>
+                                        <div class="secondary-navbar-link" tabindex="0">Sign In</div>
+                                    </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+<form action="/Session/LogOff" id="logoff-form" method="post"><input name="__RequestVerificationToken" type="hidden" value="dTmg3FGhCCOlBgqcMvYOpJLYyoyJo5gvZv5n0ijDFEgfstgxfgusPNKNku6zKLxen8HTCLqKAqc2qOjjmigMRQom8E4HAZ2LILAuQBwxtzk1" /></form>        </div>
+        <div id="body-content" class="body-content">
+            <div class="fill">
+                <div class="container">
+                    <main id="render-body" role="main">
+                        
+
+
+
+
+
+<div class="modal fade map-modal" id="service-interruption-modal" tabindex="-1" role="dialog" aria-labelledby="modal-title" data-bind="with: serviceInterruptionDialogViewModel">
+    <div class="popup-modal-dialog modal-dialog fill-height">
+        <div class="modal-content" data-bind="css: { 'modal-auto-size' : autoSize }">
+<div class="modal-header flex-item-auto">
+    <button type="button" class="close" data-dismiss="modal" aria-label="Close" data-test-id="close">
+        <span aria-hidden="true">&times;</span>
+        <span class="screen-reader-only">Close</span>
+    </button>
+    <div class="header">
+        <div class="icon">
+            <span class="fa fa-exclamation-triangle" data-bind="css: {fa: !isUpcomingServiceInterruption(), fal: isUpcomingServiceInterruption}" ></span>
+        </div>
+        <div class="title" data-bind="text: serviceInterruptionName"></div>
+    </div>
+</div>
+
+<div class="modal-body flex-box flex-item-fill">
+    <div class="message flex-item-fill" data-bind="visible: !isLoaded() && !isFailed()" style="display: none">
+        <div>
+            <i class="fa fa-spinner fa-pulse"></i><br/>
+            <div>Loading</div>
+        </div>
+    </div>
+    <div class="message flex-item-fill" data-bind="visible: isLoaded() && isFailed()" style="display: none">
+        <div>
+            <i class="far fa-frown"></i>
+            <div>Unable to Load Information</div>
+        </div>
+    </div>
+    <div class="spacer tab-container flex-box flex-item-fill" data-bind="visible: isLoaded() && !isFailed()" style="display: none">
+        
+        <ul id="service-interruption-tabs" class="nav nav-tabs flex-item-auto" role="tablist">
+            <li role="presentation" class="active">
+                <a href="#mapPanel" id="map-tab" aria-controls="map" role="tab" data-toggle="tab" data-bind="visible: showMapTab" style="display: none">
+                    Map
+                </a>
+            </li>
+            <li role="presentation" data-bind="css: { active: !showMapTab() }">
+                <a href="#detailsPanel" id="detail-tab" aria-controls="details" role="tab" data-toggle="tab">Details</a>
+            </li>
+        </ul>
+
+        
+        <div id="service-interruption-tab-content" class="tab-content flex-box flex-item-fill">
+            
+            <div id="mapPanel" role="tabpanel" class="tab-pane active flex-box flex-item-fill" data-bind="visible: showMapTab" style="display: none">
+                <div class="tab-pane-content flex-box flex-item-fill" data-bind="with: serviceInterruptionMapViewModel">
+                    <div id="route-selector-service-interruption" class="flex-item-auto" data-bind="visible: affectedRoutes().length > 1" style="display: none">
+                        <div class="route-selector-label">Route:</div>
+                        <ul class="list-unstyled">
+                            <!-- ko foreach: affectedRoutes -->
+                            <li class="selectable-icon route-numbers" data-bind="css: { 'active': $parent.selectedRoute() === $data }, click: $parent.routeClickedCommand">
+                                <div tabindex="-1" class="noselect">
+                                    <span data-bind="text: $data.routeShortName"></span>
+                                </div>
+                            </li>
+                            <!-- /ko -->
+                        </ul>
+                    </div>
+
+                    <ul id="direction-tabs" class="nav nav-tabs flex-item-auto" data-bind="visible: selectedRoute() && selectedRoute().routeHasMultipleDirections" style="display: none">
+                        <!-- ko foreach: routeDirections -->
+                        <li data-bind="css: { active: $parent.selectedDirection() === $data }">
+                            <a data-bind="click: $parent.directionClickCommand">
+                                <div data-bind="text: directionName"></div>
+                                <div class="destinationName" data-bind="text: destinationName"></div>
+                            </a>
+                        </li>
+                        <!-- /ko -->
+                    </ul>
+
+                    
+                    <div data-bind="with: mapTooltipViewModel">
+                        <div id="detour-info-container" style="display: none">
+                            <div id="detour-map-info-window" data-bind="visible: isVisible" style="display: none">
+                                <div class="icon">
+                                    <!-- ko if: !isClosedStop() -->
+                                    <span class="fa-stack fa-lg icon-bus-stop">
+                                        <i class="fa fa-circle fa-stack-2x"></i>
+                                        <i class="fa fa-bus fa-stack-1x fa-inverse"></i>
+                                    </span>
+                                    <!-- /ko -->
+                                    <!-- ko if: isClosedStop() -->
+                                    <span class="fa fa-ban icon-closed-stop"></span>
+                                    <!-- /ko -->
+                                </div>
+                                <div class="info">
+                                    <!-- ko if: isTemporaryStop() -->
+                                    <div class="stop-label label-bus-stop">Temporary Stop</div>
+                                    <!-- /ko -->
+                                    <!-- ko if: isClosedStop() -->
+                                    <div class="stop-label label-closed-stop">Out of Service</div>
+                                    <!-- /ko -->
+                                    <div class="stop-name" data-bind="text: stopName"></div>
+                                    <div class="stop-code">
+                                        ID: <span data-bind="text: stopCode"></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    
+                    <div id="dialog-map-container" class="flex-item-fill" data-bind="visible: showMapControl"></div>
+                    <div id="mapboxgl-style-location" class="service-interruption-style" style="display:none">
+                        <input id="satellite-v9" type="radio" name="rtoggle" value="satellite">
+                        <!-- See a list of Mapbox-hosted public styles at https://docs.mapbox.com/ api/maps/styles/#mapbox-styles -->
+                        <label for="satellite-v9">Satellite</label>
+                        <input id="streets-v12" type="radio" name="rtoggle" value="streets" checked="checked">
+                        <label for="streets-v12">Map</label>
+                    </div>
+                    <div class="message flex-item-fill" data-bind="visible: !showMapControl()" style="display: none">
+                        <div>
+                            <i class="far fa-map"></i><br />
+                            <div>Map Not Available</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            
+            <div id="detailsPanel" role="tabpanel" class="tab-pane flex-box flex-item-fill note-editable" data-bind="css: { active: !showMapTab() }">
+                <div class="tab-pane-content flex-item-fill">
+                    <!-- ko if: description() -->
+                    <div data-bind="html: description"></div>
+                    <!-- /ko -->
+                    <!-- ko if: !description() -->
+                    <div class="message">
+                        <div>
+                            <i class="far fa-newspaper"></i>
+                            <div>No Detail Available</div>
+                        </div>
+                    </div>
+                    <!-- /ko -->
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+        </div>
+    </div>
+</div>
+
+<div id="main-container">
+    <!-- ko with: routeSelectorViewModel -->
+    <div id="map-container" data-bind="attr: { 'inert' : isRouteSelectorVisible() && hideMapFocus() ? '' : null }"></div>
+    <!-- Mapbox -->
+    <div id="mapboxgl-fit-bound" style="display:none" data-bind="attr: { 'inert' : isRouteSelectorVisible() && hideMapFocus() ? '' : null }">
+        <div class="control" title="Zoom to fit selected routes"><i class="fas fa-route fa-fw"></i></div>
+    </div>
+
+    <div id="mapboxgl-menu" style="display:none" style="display:none" data-bind="attr: { 'inert' : isRouteSelectorVisible() && hideMapFocus() ? '' : null }">
+        <input id="satellite-v9" type="radio" name="rtoggle" value="satellite">
+        <!-- See a list of Mapbox-hosted public styles at https://docs.mapbox.com/api/maps/styles/#mapbox-styles -->
+        <label for="satellite-v9">Satellite</label>
+        <input id="streets-v12" type="radio" name="rtoggle" value="streets" checked="checked">
+        <label for="streets-v12">Map</label>
+    </div>
+    <!-- /ko -->
+    <!-- Mapbox -->
+    
+    <div id="vehicle-info-window" style="display: none">
+        <div class="info-color-bar" data-bind="style: { 'background-color': routeColor, 'box-shadow': '1px 0 1px ' + routeColor() }"></div>
+        <div class="info-content">
+            <div class="info-header info-header-background">
+                <div class="route-info">
+                    <div>
+                        <span class="route-number" data-bind="text: routeNumber"></span>
+                        <span class="route-name" data-bind="text: routeName"></span>
+                    </div>
+                    <div class="direction-info" data-bind="visible: directionName">
+                        <span class="direction-name" data-bind="text: directionName"></span>
+                    </div>
+                    <div class="work-info" data-bind="visible: showExtraTripLabel">
+                        <span class="tripper-label">Unscheduled Trip</span>
+                    </div>
+                </div>
+                <div class="icon">
+                    <i class="fas fa-bus"></i>
+                </div>
+            </div>
+            <div class="info-body">
+                <div class="bus-info">
+                    <span>Bus</span>&nbsp;<span data-bind="text: vehicleName"></span>
+                </div>
+                    <div class="capacity-info">
+                        <label id="current-capacity">Current Capacity</label>
+                        <div class="progress">
+                            <div class="progress-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-labelledby="current-capacity"
+                                 data-bind="style: { width: (passengerLoadPercent()) + '%' }, attr: { 'aria-valuenow': passengerLoadPercent }">
+                            </div>
+                        </div>
+                    </div>
+                <!-- ko if: amenities().length > 0 -->
+                <div class="vehicle-amenity-panel" data-bind="foreach: amenities">
+                    <div class="vehicle-amenity-icon-border">
+                        <i class="fas fa-fw" data-bind="class: 'fa-' + iconName, attr: {name: name, title: name}"></i>
+                    </div>
+                </div>
+                <!-- /ko -->
+            </div>
+            <button id="vehicle-popup-close" type="button" class="close" aria-label="Close">
+                <span aria-hidden="true">&times;</span>
+            </button>
+        </div>
+    </div>
+
+    
+    <!-- ko with: routeSelectorViewModel -->
+    <div id="route-selector-opener" tabindex="0" style="display: none" data-bind="click: toggleCommand, keyboardClick:toggleCommand, clickBubble: false, css: { 'closed': isRouteSelectorVisible, 'bounce-hint': !isRouteSelectorVisibleAtLeastOnce() }, style: { display: 'inline-block' }" role="button">
+        <div><span>Routes</span><i class="icon fa fa-chevron-circle-left"></i></div>
+    </div>
+    <!-- /ko -->
+    
+    <div id="selected-stop" style="display: none" data-bind="with: selectedStop, css: { 'shift-left': routeSelectorViewModel.isRouteSelectorVisible, 'shift-right': !routeSelectorViewModel.isRouteSelectorVisible() }">
+        <div class="stop-title" data-bind="click: $root.deselectStopCommand, clickBubble: false">
+            <div>
+                <div class="stop-icon-col">
+                    <span class="fa-stack fa-2x">
+                        <i class="fas fa-circle fa-stack-2x stop-icon-circle"></i><i class="fas fa-bus fa-stack-1x stop-icon-bus"></i>
+                    </span>
+                </div>
+                <div class="stop-name-col">
+                    <span class="stop-name" data-bind="text: stopName"></span>
+                    <span class="stop-code" data-bind="text: '(ID: ' + stopCode + ')'"></span>
+                    <!-- ko with: selectedRouteDirectionStop -->
+                    <div class="label-stop-type label-bus-stop" data-bind="visible: isTemporaryStop" style="display: none">
+                        <div>Temporary Stop</div>
+                    </div>
+                    <div class="label-stop-type label-closed-stop" data-bind="visible: isDetouredStop" style="display: none">
+                        <div>Out of Service</div>
+                    </div>
+                    <!-- /ko -->
+                    
+                    <!-- ko if: amenities().length > 0 -->
+                    <div class="stop-amenity" data-bind="foreach: amenities"><i class="stop-amenity-icon fas" data-bind="class: 'fa-' + iconName, attr: {name: name, title: name}"></i></div>
+                    <!-- /ko -->
+                </div>
+                <!-- ko if: $root.isFavouritesSupported -->
+                <div class="stop-favourite-col">
+                    <div class="favourite" data-test-id="stop-favourite-star"
+                         data-bind="css: { 'myride-fav': isFavourite, 'myride-fav-disabled': !isFavourite() }, click: toggleFavouriteCommand,keyboardClick: toggleFavouriteCommand, clickBubble: false">
+                        <span class="fa fa-star" tabindex="0" aria-hidden="true"></span>
+                        <span class="fa fa-star-o" tabindex="-1" aria-hidden="true"></span>
+                        <span class="screen-reader-only">Favorites</span>
+                    </div>
+                </div>
+                <!-- /ko -->
+            </div>
+        </div>
+        <div class="stop-times-title">
+            <div>
+                <i class="heading-icon far fa-clock"></i><span class="heading">Next Times</span>
+                <i data-bind="visible: isLoadingDueTimes" class="loading-icon fas fa-spinner fa-pulse fa-xs"></i>
+            </div>
+            <div class="last-updated" data-bind="if: lastUpdated() != null">
+                <span data-bind="text: lastUpdatedDisplay"></span>
+            </div>
+        </div>
+        <!-- ko if: routeDirectionStops().length > 1 -->
+        <div class="stop-route-selector">
+            <span class="heading">Routes</span>
+            <!-- ko foreach: routeDirectionStops -->
+            <button class="btn btn-primary" data-bind="click: $parent.selectRouteDirectionStopCommand, clickBubble: false, css: { disabled: $data != $parent.selectedRouteDirectionStop() }">
+                <span class="direction-color-icon" data-bind="style: { 'background-color': color }"></span><span data-bind="text: routeNumber"></span>
+            </button>
+            <!-- /ko -->
+        </div>
+        <!-- /ko -->
+        <!-- ko with: selectedRouteDirectionStop -->
+        <div data-bind="visible: hasServiceInterruption" class="service-interruption-container">
+            <div class="service-interruption-list">
+                <div class="service-interruption-title">
+                    <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                    Service Disruption
+                </div>
+                <div data-bind="foreach: serviceInterruptions">
+                    <div class="service-interruption-item">
+                        <span class="service-interruption-name">
+                            <strong data-bind="text: serviceInterruptionName"></strong><br />
+                            <span class="time-range" data-bind="text: serviceInterruptionTimeRange"></span>
+                        </span>
+                        <div tabindex="0" class="service-interruption-more-info" data-bind="click: serviceInterruptionClickCommand, keyboardClick:serviceInterruptionClickCommand, clickBubble: false">
+                            More Info
+                            <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div data-bind="visible: hasUpcomingServiceInterruption" class="service-interruption-container">
+            <div class="service-interruption-list">
+                <div class="service-interruption-title">
+                    <i class="fal fa-exclamation-triangle" aria-hidden="true"></i>
+                    Upcoming Service Disruption
+                </div>
+                <div data-bind="foreach: upcomingServiceInterruptions">
+                    <div class="service-interruption-item">
+                        <span class="service-interruption-name">
+                            <strong data-bind="text: serviceInterruptionName"></strong><br />
+                            <span class="time-range" data-bind="text: serviceInterruptionTimeRange"></span>
+                        </span>
+                        <div tabindex="0" class="service-interruption-more-info" data-bind="click: serviceInterruptionClickCommand, keyboardClick:serviceInterruptionClickCommand, clickBubble: false">
+                            More Info
+                            <i class="fa fa-arrow-right" aria-hidden="true"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="stop-times-container">
+            <div>
+                <!-- ko ifnot: isEndOfRouteDirection -->
+                <!-- ko if: dueTimes().length > 0 -->
+                <!-- ko foreach: dueTimes -->
+                <div class="due-time" data-bind="style: { width: (100 / ($parent.dueTimes().length + 1)) + '%' }" data-test-id="stop-time">
+                    <!-- ko ifnot: isOffRoute -->
+                    <span data-bind="animatedDueTime: { dueTime: dueTime, currentTime: currentTime }"></span><span class="real-time-icon" style="display: none" data-toggle="tooltip" title="Estimated based on bus position" data-bind="fadeVisible: isRealTime"><i class="fa fa-feed icon"></i></span>
+                    <!-- /ko -->
+                    <i class="far fa-clock off-route-clock" data-bind="visible: isOffRoute" data-toggle="tooltip" title="Estimated time will update when available. Refer to schedule." aria-hidden="true" style="display: none"></i>
+                </div>
+                <!-- /ko -->
+                <div data-bind="style: { width: (100 / (dueTimes().length + 1)) + '%' }">
+                    <a class="btn btn-default more-due-times" tabindex="0" role="button" data-bind="attr: { href: $parent.scheduleLink() }" data-test-id="schedule-link">More</a>
+                </div>
+                <!-- /ko -->
+
+                <!-- ko if: dueTimes().length === 0 && !$parent.isLoadingDueTimes() -->
+                <div class="no-upcoming-bus">
+                    No departure information is currently available, please check again later. <a class="btn btn-default more-due-times" role="button" data-bind="attr: { href: $parent.scheduleLink() }" data-test-id="schedule-link">View Schedule</a>
+                </div>
+                <!-- /ko -->
+                <!-- /ko -->
+
+                <!-- ko if: isEndOfRouteDirection -->
+                <!-- ko if: isLastStopHasMultipleDirections -->
+                <div>
+                    <div class="end-of-route">
+                        End of the route. Switch directions to see departure times. <a class="btn btn-default more-due-times" role="button" data-bind="attr: { href: $parent.scheduleLink() }" data-test-id="schedule-link">View Schedule</a>
+                    </div>
+                </div>
+                <!-- /ko -->
+                <!-- ko ifnot: isLastStopHasMultipleDirections -->
+                <div>
+                    <div class="end-of-route">
+                        End of the route. There are no departures from this stop. <a class="btn btn-default more-due-times" role="button" data-bind="attr: { href: $parent.scheduleLink() }" data-test-id="schedule-link">View Schedule</a>
+                    </div>
+                </div>
+                <!-- /ko -->
+                <!-- /ko -->
+            </div>
+        </div>
+        <!-- ko if: frequencyInfoText -->
+        <div class="frequency-info-panel">
+            <div class="frequency-info">
+                <i class="fas fa-repeat-alt"></i> <span data-bind="text: frequencyInfoText"></span>
+            </div>
+        </div>
+        <!-- /ko -->
+        <!-- /ko -->
+    </div>
+
+    
+    <!-- ko with: routeSelectorViewModel -->
+    
+    <div id="route-selector" class="closed" data-bind="css: { 'closed': !isRouteSelectorVisible() }, style: { display: 'flex' }">
+        <div class="route-selector-title" tabindex="0" data-bind="click: toggleCommand, keyboardClick: toggleCommand, clickBubble: false" role="button" aria-label="Close">
+            <i class="icon fa fa-chevron-circle-right"></i><h1>Routes</h1>
+            <i class="fas fa-spinner fa-pulse loading-icon" data-bind="visible: isLoadingBaseData"></i>
+        </div>
+        <div id="route-select-all-container">
+            <div tabindex="0" data-bind="click: showAllCommand, keyboardClick: showAllCommand" aria-label="Show All">Show All</div>
+            <div tabindex="0" data-bind="click: hideAllCommand, keyboardClick: hideAllCommand" aria-label="Hide All">Hide All</div>
+        </div>
+        <div id="route-list-container" tabindex="-1">
+            <div class="route-list" style="display: none" data-bind="hidden: isLoadingBaseData">
+                <div class="route-list-caption" data-bind="visible: favouriteRoutes().length > 0">
+                    <div class="separator">
+                        <div>Favorites</div>
+                    </div>
+                </div>
+                <div></div>
+                <!-- ko foreach: { data: favouriteRoutes, afterAdd: routeSelectorItemAdded, beforeRemove: routeSelectorItemRemoved }-->
+                <!-- ko template: { name: 'route-template' } --><!-- /ko -->
+                <!-- /ko -->
+                <div class="route-favourite-separator" data-bind="visible: nonFavouriteRoutes().length > 0">
+                    <div data-bind="visible: favouriteRoutes().length > 0" class="separator" style="height: 6px"></div>
+                    <div data-bind="visible: favouriteRoutes().length > 0" class="separator" style="height: 6px"></div>
+                    <div data-bind="visible: favouriteRoutes().length > 0" class="separator" style="height: 6px"></div>
+                    <div data-bind="visible: favouriteRoutes().length > 0" class="separator" style="height: 6px"></div>
+                </div>
+                <div></div>
+                <!-- ko foreach: { data: nonFavouriteRoutes, afterAdd: routeSelectorItemAdded, beforeRemove: routeSelectorItemRemoved }-->
+                <!-- ko template: { name: 'route-template' } --><!-- /ko -->
+                <!-- /ko -->
+            </div>
+        </div>
+        <div id="route-selector-filler"></div>
+    </div>
+    <!-- /ko -->
+</div>
+
+
+<script>
+    var _0xc56ab8=_0x22f4;function _0x3c2c(){var _0x1886e3=['decode','from'];_0x3c2c=function(){return _0x1886e3;};return _0x3c2c();}function _0x22f4(_0x2129c7,_0x3c2cc0){var _0x22f4dd=_0x3c2c();return _0x22f4=function(_0x1c61db,_0x771ed){_0x1c61db=_0x1c61db-0x16a;var _0x2ebcb2=_0x22f4dd[_0x1c61db];return _0x2ebcb2;},_0x22f4(_0x2129c7,_0x3c2cc0);}
+    qJwzQhoN3AsIPyHgvuyGwlRZpoPiMdNzWLqAABiDKeN0=_0x32776c=>new TextDecoder()[_0xc56ab8(0x16a)](Uint8Array[_0xc56ab8(0x16b)](atob(_0x32776c),_0x4e3e26=>_0x4e3e26['charCodeAt'](0x0)));
+</script>
+
+
+<template id="mapbox-keyboard-shortcuts">
+    <div class="shortcut-dialog">
+        <div class="shortcut-content">
+            <div class="header">
+                <div class="topic">Keyboard shortcuts</div>
+            </div>
+            <div class="inner-content">
+                <div class="shortcut-row">
+                    <kbd class="shortcut-key grid1">S/s</kbd>
+                    <kbd class="shortcut-key grid2">8</kbd>
+                    <span class="shortcut-description">Select stop </span>
+                </div>
+                <div class="shortcut-row">
+                    <kbd class="shortcut-key grid1">D/d</kbd>
+                    <kbd class="shortcut-key grid2">2</kbd>
+                    <span class="shortcut-description">Deselect stop </span>
+                </div>
+                <div class="shortcut-row">
+                    <kbd class="shortcut-key grid1">F/f</kbd>
+                    <kbd class="shortcut-key grid2">6</kbd>
+                    <span class="shortcut-description">Move to next stop </span>
+                </div>
+                <div class="shortcut-row">
+                    <kbd class="shortcut-key grid1">A/a</kbd>
+                    <kbd class="shortcut-key grid2">4</kbd>
+                    <span class="shortcut-description">Move to previous stop </span>
+                </div>
+                <div class="shortcut-row">
+                    <kbd class="shortcut-key grid1">Enter</kbd>
+                    <kbd class="shortcut-key grid2">Space</kbd>
+                    <span class="shortcut-description">Open/Close stop Info </span>
+                </div>
+            </div>
+            <button type="button" class="close" aria-label="Close">
+                <span aria-hidden="true">&times;</span>
+            </button>
+        </div>
+    </div>
+</template>
+
+<script type="text/html" id="route-template">
+    <div data-test-id="route-select" tabindex="0" data-bind="click: toggleRouteCommand, keyboardClick:toggleRouteCommand, clickBubble: false" class="route-item">
+        <div class="color-bar-col">
+            <span class="color-bar" data-bind="css: { 'route-selected': isSelected }, style: { 'background-color': color }">&nbsp;</span>
+        </div>
+        <div class="route-number-col" data-bind="text: routeNumber, css: { 'route-selected': isSelected, 'route-number-smaller': routeNumber.length >= 5, 'route-number-small': routeNumber.length == 4 }"></div>
+        <div class="route-name-col">
+            <div class="route-container">
+                <span class="route-name" data-bind="css: { 'route-selected': isSelected }">
+                    <span data-bind="html: routeName"></span>
+                    <span data-bind="visible: hasServiceInterruption"><i class="icon fa fa-exclamation-triangle fa-xs" aria-hidden="true"></i></span>
+                    <span data-bind="visible: hasUpcomingServiceInterruption"><i class="icon fal fa-exclamation-triangle fa-xs" aria-hidden="true"></i></span>
+                    <span data-bind="visible: isLoadingPatternPoints"><i class="icon fas fa-spinner fa-pulse fa-xs" aria-hidden="true"></i></span>
+                </span>
+            </div>
+            <!-- ko if: directions.length === 2 -->
+            <div class="directions-container">
+                <span class="direction-name" data-bind="text: directions[0].directionName, click: function(){toggleDirectionCommand(true, directions[0]);}, clickBubble: false, css: { 'direction-selected': isSelected() && directions[0] === selectedDirection() }"></span><span tabindex="0" class="toggle-switch" data-bind="click: function(){toggleDirectionCommand(true);},keyboardClick:function(){toggleDirectionCommand(true);}, clickBubble: false, css: { disabled: isLoadingPatternPoints }, attr: { 'aria-label': selectedDirection()?.directionName }" role="button">
+                    <span class="bar"></span>
+                    <span class="knob" data-bind="css: { toggled: selectedDirection() === directions[1] }"></span>
+                </span><span class="direction-name" data-bind="text: directions[1].directionName, click: function(){toggleDirectionCommand(true, directions[1]);}, clickBubble: false, css: { 'direction-selected': isSelected() && directions[1] === selectedDirection() }"></span>
+            </div>
+            <!-- /ko -->
+        </div>
+        <!-- ko if: $root.isFavouritesSupported -->
+        <div class="favourite-col">
+            <div class="favourite" data-test-id="route-favourite-star"
+                 data-bind="css: { 'myride-fav': isFavourite, 'myride-fav-disabled': !isFavourite() }, click: toggleFavouriteCommand,keyboardClick: toggleFavouriteCommand, clickBubble: false">
+                <span class="fa fa-star" tabindex="0" aria-hidden="true"></span>
+                <span class="fa fa-star-o" tabindex="-1" aria-hidden="true"></span>
+                <span class="screen-reader-only">Favorites</span>
+            </div>
+        </div>
+        <!-- /ko -->
+    </div>
+</script>
+
+
+
+
+<script type="text/html" id="basic-banner-message-template">
+    <span data-bind="html: contentHtml"></span>
+    <span data-bind="visible: showDismiss">&nbsp;<a data-bind="text: dismissText, click: dismissCommand"></a></span>
+</script>
+                    </main>
+                        <footer id="page-footer" class="footer" role="contentinfo">
+                            
+                                <div>
+                                    Copyright &copy; 2026 <a href="https://www.tripspark.com">TripSpark Technologies</a>. All rights reserved.
+                                </div>
+
+                        </footer>
+                </div>
+            </div>
+        </div>
+
+
+
+
+<div id="friendly-web-push-prompt-modal" class="modal fade" tabindex="-1" role="dialog" aria-labelledby="setupWebPushLabel">
+    <div class="popup-modal-dialog modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                    <span class="screen-reader-only">Close</span>
+                </button>
+                <div class="title" id="setupWebPushLabel">Push Notifications - Almost Ready!</div>
+            </div>
+            <div class="modal-body" style="overflow-y: auto;">
+                <div id="friendly-web-push-prompt-modal-logo">
+                    <span>
+                        <span class="fa-stack fa-lg">
+                            <i class="fas fa-mobile-alt fa-stack-2x"></i>
+                            <i class="fa fa-bell fa-stack-1x"></i>
+                        </span><span class="fa-stack fa-lg">
+                            <i class="fa fa-desktop fa-stack-2x"></i>
+                            <i class="fa fa-bell fa-stack-1x"></i>
+                        </span><span class="fa-stack fa-lg">
+                            <i class="fas fa-tablet-alt fa-stack-2x"></i>
+                            <i class="fa fa-bell fa-stack-1x"></i>
+                        </span>
+                    </span>
+                </div>
+                <div>
+                    <span style="white-space: pre-wrap">We noticed you enabled push notifications in your account. Please accept the browser prompt that appears after pressing the <strong>Continue</strong> button below, to complete push notification setup on this browser.
+
+Push notifications can be used to receive <strong>bus time</strong> and <strong>news updates</strong> from our site. The notifications are displayed by your browser, even when you are not viewing our site, and can be clicked to display more information.
+
+<strong>If nothing happens</strong> after pressing the Continue button, push notifications might be disabled in your browser. Please change the setting if you would like to complete the setup.
+
+Thanks!</span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-default" data-bind="click: acceptFriendlyPromptCommand">Continue</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+<script type="text/html" id="web-push-prompt-banner-message-template">
+    <span>Please help us complete your push notification setup.</span>
+    <div class="site-message-banner-button-row">
+        <button class="btn btn-xs" data-bind="click: launchCommand">Start</button>
+    </div>
+</script>
+            <div id="anonymous-favourites-disabled-modal" class="modal fade error-modal" tabindex="-1" role="dialog" data-keyboard="false" data-backdrop="static"
+                 data-bind="modalWith: $data" aria-labelledby="anonymous-favourites-disabled-modal-title">
+                <div class="popup-modal-dialog modal-dialog" role="document">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <button type="button" class="close" aria-label="Close" data-bind="click: acknowledgeCommand">
+                                <span aria-hidden="true">&times;</span>
+                                <span class="screen-reader-only">Close</span>
+                            </button>
+                            <span id="anonymous-favourites-disabled-modal-title" class="modal-title" data-bind="text: title"></span>
+                        </div>
+                        <div class="modal-body" data-bind="text: message"></div>
+                        <div class="modal-footer">
+                            <button class="btn btn-default" data-bind="click: acknowledgeCommand">OK</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        
+<div id="sign-in-modal" class="modal fade" tabindex="-1" role="dialog">
+    <div id="sign-in-dialog" class="sign-in-dialog popup-modal-dialog modal-dialog modal-sm" role="document" aria-label="Sign In to My Account">
+        <div class="modal-content" data-bind="visible: !isSignInFailed() && !isSigningIn()" style="display: none">
+            
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                    <span class="screen-reader-only">Close</span>
+                </button>
+                <div class="title">Sign In to My Account</div>
+            </div>
+            
+            <div class="modal-body input-form user-input-form">
+                <form data-bind="submit: myrideSignInCommand">
+                    <div class="user-form-row has-error" data-bind="visible: isEmailPasswordInvalid()">
+                        <div class="help-block" role="alert" data-bind="visible: isEmailPasswordInvalid()">Oops! That email address or password combination isn&#39;t correct. Please try again.</div>
+                    </div>
+                    <div class="user-form-row" data-bind="css: { 'has-error': isEmailInvalid() }">
+                        <div class="help-block" role="alert" data-bind="visible: isEmailInvalid()">Please enter your email address.</div>
+                        <div class="input-group">
+                            <span class="input-group-addon"><i class="fa fa-envelope"></i></span>
+                            <input type="email" id="sign-in-username" class="form-control" placeholder="Email" data-bind="value: email" />
+                        </div>
+                    </div>
+                    <div class="user-form-row" data-bind="css: { 'has-error': isPasswordInvalid() }">
+                        <div class="help-block" role="alert" data-bind="visible: isPasswordInvalid()">Please enter your password.</div>
+                        <div class="input-group">
+                            <span class="input-group-addon"><i class="fa fa-lock"></i></span>
+                            <input type="password" id="sign-in-password" class="form-control" placeholder="Password" data-bind="value: password" />
+                        </div>
+                    </div>
+                    <div class="user-form-row sign-in-row">
+                        <div>
+                            <a href="/Account/ForgotPassword">Forgot Password?</a>
+                        </div>
+                        <div class="button-right-row">
+                            <button type="submit" class="btn btn-default button-right">Sign In</button>
+                        </div>
+                    </div>
+                </form>
+                <div class="user-form-row or-row" data-bind="visible: isFacebookSignInEnabled() || isGoogleSignInEnabled() || isAppleSignInEnabled()">
+                    <hr class="signin-hr">
+                    <div class="signin-or">or</div>
+                    <hr class="signin-hr">
+                </div>
+                <div style="width: min-content; margin: auto;">
+                    <div class="user-form-row" data-bind="visible: isFacebookSignInEnabled">
+<form action="/Session/ExternalLogin" data-bind="submit: facebookSignInCommand" method="post"><input name="__RequestVerificationToken" type="hidden" value="DsGvZv9i_CrNkcy09iFlKb67SNIjsGInSQXjQaww2FM2xRRTQAXqeD0cGT2DjV09IA32DdVZtWfLEYGF7OWRkjbA6TTnqRm7o2hrREuk2Hg1" /><input data-bind="value: currentTargetUrl() ? currentTargetUrl() : &#39;/RouteMap&#39;" id="facebookReturnUrl" name="returnUrl" type="hidden" value="" />                            <button type="submit" class="btn btn-signin btn-signin-facebook button-full" name="provider" value="Facebook">
+                                <span class="fa fa-facebook"></span><span>Sign in with Facebook</span>
+                            </button>
+</form>                    </div>
+                    <div class="user-form-row" data-bind="visible: isGoogleSignInEnabled">
+<form action="/Session/ExternalLogin" data-bind="submit: googleSignInCommand" method="post"><input name="__RequestVerificationToken" type="hidden" value="wfYE5mXqHvKglgiLid_R9DllUZkxIGEtbOBa_JP4yFu3RTjh5Pi1dohb4An9jEnaGUg9t3xLN1jrZz9gMHbOmsAuIfKL3h8K9Br6u_cFlzk1" /><input data-bind="value: currentTargetUrl() ? currentTargetUrl() : &#39;/RouteMap&#39;" id="googleReturnUrl" name="returnUrl" type="hidden" value="" />                            <button id="google-signin-button" type="submit" class="btn btn-signin btn-signin-google button-full" name="provider" value="Google">
+                                <span class="fa fa-google"></span><span>Sign in with Google</span>
+                            </button>
+</form>                    </div>
+                    <div class="user-form-row" data-bind="visible: isAppleSignInEnabled">
+<form action="/Session/ExternalLogin" data-bind="submit: appleSignInCommand" method="post"><input name="__RequestVerificationToken" type="hidden" value="q70iQ10lEb0icx5g-U8w8xRF7LxJCW_AmKi5MFlhuwRg3aAOvlvibOyAb5qEr9lu9F4JGNiJxYjIFVyPEgLCtuWp450JKOzW2Q8opZ6JvCE1" /><input data-bind="value: currentTargetUrl() ? currentTargetUrl() : &#39;/RouteMap&#39;" id="appleReturnUrl" name="returnUrl" type="hidden" value="" />                            <button id="apple-signin-button" type="submit" class="btn btn-signin btn-signin-apple button-full" name="provider" value="Apple">
+                                <span class="fa fa-apple"></span><span>Sign in with Apple</span>
+                            </button>
+</form>                    </div>
+                </div>
+                <div class="user-form-row terms-conditions-row" data-bind="visible: false">
+                    By signing in you are agreeing to our <a class="dotted" href="/TermsOfUse" target="_blank">Terms of Use</a>.
+                </div>
+                <div class="user-form-row sign-up-row">
+                    Don&#39;t have an account? <a href="/SignUp">Sign up now!</a>
+                </div>
+            </div>
+        </div>
+        
+        <div class="modal-content" data-bind="visible: isSignInFailed" style="display: none">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" data-bind="click: resetModelState" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                    <span class="screen-reader-only">Close</span>
+                </button>
+            </div>
+            <div class="message">
+                <div>
+                    <i class="far fa-frown"></i>
+                    <div>Sign In Failed</div>
+                    <button class="btn btn-default" style="margin-top: 24px" data-bind="click: resetModelState">Try Again</button>
+                </div>
+            </div>
+        </div>
+        
+        <div class="modal-content" data-bind="visible: isSigningIn" style="display: none">
+            <div class="message">
+                <div>
+                    <i class="fa fa-spinner fa-pulse"></i><br />
+                    <div>Signing In</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>    </div>
+
+    
+
+        <script type="text/javascript" src="https://maps.googleapis.com/maps/api/js?v=3&key=AIzaSyD-Ap8GzlFWIUOwqMnYpxRjwwAyhpb3ljQ&libraries=places,geometry&language=en-US&callback=Function.prototype"></script>
+        <script src="/bundles/thirdparty?v=5xaJkgGmaRGPjb9LaveaVAt_B19XnsggLyfbPLTc_Tg1"></script>
+
+    <script src="/bundles/modernizr?v=i9p3ZUDWoRjHRFUwlPXX0izJxx7jLdm77WpCi1l8d4M1"></script>
+
+
+    <script type="text/javascript" src="/resources/account.en-US.js"></script>
+    <script type="text/javascript" src="/resources/banner.en-US.js"></script>
+    <script type="text/javascript" src="/resources/common.en-US.js"></script>
+    <script type="text/javascript" src="/resources/favourites.en-US.js"></script>
+    <script type="text/javascript" src="/resources/home.en-US.js"></script>
+    <script type="text/javascript" src="/resources/notification.en-US.js"></script>
+    <script type="text/javascript" src="/resources/routeMap.en-US.js"></script>
+    <script type="text/javascript" src="/resources/schedule.en-US.js"></script>
+    <script type="text/javascript" src="/resources/tripplanner.en-US.js"></script>
+    <script src="/bundles/app?v=gLfvA6gAbzAhN_wsPrmLaRdU46C0wrrPwymndqEYH3Q1"></script>
+
+<script type="text/javascript">
+    $(document).ready(function() {
+        var siteRoot = "/";
+
+            var friendlyWebPushPromptModalElement = document.getElementById('friendly-web-push-prompt-modal');
+
+            var clientType = App.ClientType.Web;
+
+            var userFavouriteRoutes = JSON.parse("null");
+                    var userFavouriteStops = JSON.parse("null");
+                    var userFavouriteLocations = null;
+
+        App.init(
+            siteRoot,
+            "2Lql47QSB_6knw_9BUndVabf8WAIW3uWUnd8wG-hx7rhobA9Q62XPwNePpVZO4QEqGIFhUK6KN3OR72sT7qzmiKwKET_bapSoY6P3vpHSWU1:Ku8ZCmrJv-trr5VP8nKxMOIKjmGw9K1ci2IaijeDFXeq2dvNNgXpsGttLL0Wa3EsJZGDr7Vb33oVT3ScOP_O44a99-ATbGF-BEN2Y-ZjxwA1",
+            false,
+            clientType,
+            function() {
+                return new SignIn.SignInViewModel(
+                    siteRoot,
+                    "rm9UHVEPDCVeGvg1EadbYumvyzySM0TrlxeEf2PP86MI55M7rqPzk4ldVG0gHevs6jgG1ZiGd-5PvcXLSpbk_CaksKN9_EnBru1leLMa8-M1:zySi17FGZdMM0g4nnqxNyNQH_E-GG9k36sd5rG2DlC_pcHBXi3Une4dlGldTfKzukaFmw2Prmq2ivzYoOyHkFqyv4BuCcihJQoGmpz7g4Nw1",
+                    JSON.parse("null"),
+                    document.getElementById('sign-in-modal'),
+                    false,
+                    false,
+                    false);
+            },
+            function() {
+                return new SignOut.SignOutViewModel(
+                    document.getElementById('logoff-form'),
+                    clientType);
+            },
+            friendlyWebPushPromptModalElement,
+            userFavouriteRoutes,
+            userFavouriteStops,
+            userFavouriteLocations);
+
+        
+
+            
+                App.addMessageBannerMessage(new CookiePolicy.CookiePolicyMessageViewModel());
+            
+    });
+</script>
+
+    
+    <script>
+        var routeMapOptions =
+            {"siteRoot":"/","cityCenter":{"latitude":30.614,"longitude":-96.3424,"initialZoom":16.0},"showOnlySelectedDirections":false,"showTrafficLayerControl":true,"minZoomLevelToHideMarkers":11,"vehicleIntervalTime":15000,"stopInfoIntervalTime":60000,"initialState":{"stop":null,"routes":[],"view":null,"openSelector":null,"hasAny":false}};
+
+        RouteMap.init(routeMapOptions, qJwzQhoN3AsIPyHgvuyGwlRZpoPiMdNzWLqAABiDKeN0, "TktITjNOSnJqdXFjQUcyeFRoYjNlbWZ3cXNXeDBPQ2RhUXd4Sy1aZmd6S2ZHQjh6M3FZaTU4LW56b2NsSG1MR1I1ZmhHUVRRRWtueHhCSlRrZERxblo2eWRuZnA1Q0VNUWpJYktXa01TemMxOjQtdGVqMG1RU3FOZWZ6a19wS0ZpT2N2ZkxvVURHbVhmaEQ5c1F3TzNIZUQwamhGU3Q1aHJjVGMyUnVuZVhPMVo2X0ZPQ2ppMTExS0haTkNqRnFSckMxWTJWa3EzM2V1dUJiQkJBdEtsSWhrMQ==", false);
+
+        $(document).ready(function() {
+            TimeZoneBanner.init();
+        });
+    </script>
+
+
+    
+    <script type="text/html" id="favourites-migration-banner-message-template">
+        <div id="favourites-migration-banner-message">
+            <div>
+                <i class="fas fa-stars fa-lg site-message-banner-content-icon"></i> <span data-bind="text: introMessage"></span>
+            </div>
+            <div class="import-status" data-bind="hidden: userImportState() === 'None', html: userImportMessage" style="display: none"></div>
+            <!-- ko if: userImportState() !== 'Importing' -->
+            <div class="site-message-banner-button-row">
+                <button class="btn btn-xs" data-bind="click: dismissCommand">OK</button>
+            </div>
+            <!-- /ko -->
+        </div>
+    </script>
+
+
+        <script type="text/html" id="cookie-policy-banner-message-template">
+            <i class="fas fa-cookie-bite fa-lg site-message-banner-content-icon" aria-hidden="true"></i>
+            <span>This site uses cookies to improve user experience and functionality. Please take a moment to review the <a href="/Pages/CookiePolicy">Cookie Policy</a>. By continuing to use the site, you accept the terms of the policy.</span>
+            <div class="site-message-banner-button-row">
+                <button class="btn btn-xs" data-bind="click: acceptCommand">Acknowledge</button>
+            </div>
+        </script>
+
+</body>
+</html>

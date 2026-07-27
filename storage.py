@@ -2,8 +2,13 @@
 
 Layout (under ``data/``):
 
-- ``global.json`` — shared state (``last_known_uod``, ``last_weather_threat``)
+- ``global.json`` — shared state (``last_known_uod``, ``last_weather_threat``, ``first_uod_of_day``)
 - ``calendar.json`` — cached Corps calendar months (``months`` map)
+- ``subscribers.json`` — global DM opt-ins (``uod`` / ``weather`` user id lists)
+- ``bus_subscriptions.json`` — global Aggie Spirit DM schedules (route/stop/time per user)
+- ``bus_routes.json`` — cached Aggie Spirit route list for the current week (Monday 07:00 CT)
+- ``bus_patterns.json`` — cached per-route stops/paths for the current week (lazy-filled)
+- ``bus_maps/`` — cached route-map PNGs for the current week (lazy-filled)
 - ``guild_calendars/<guild_id>.json`` — per-server calendar overlays (hides / edits / custom events)
 - ``guilds/<guild_id>.json`` — per-server channel/schedule/toggles
 
@@ -15,18 +20,24 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any
 
-from config import CENTRAL_TZ
+from config import BUS_MAX_SUBSCRIPTIONS_PER_USER, CENTRAL_TZ, POLLING_DAY_START_HOUR
 
 log = logging.getLogger("cadethelper.storage")
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 GLOBAL_PATH = DATA_DIR / "global.json"
 CALENDAR_PATH = DATA_DIR / "calendar.json"
+SUBSCRIBERS_PATH = DATA_DIR / "subscribers.json"
+BUS_SUBSCRIPTIONS_PATH = DATA_DIR / "bus_subscriptions.json"
+BUS_ROUTES_PATH = DATA_DIR / "bus_routes.json"
+BUS_PATTERNS_PATH = DATA_DIR / "bus_patterns.json"
+BUS_MAPS_DIR = DATA_DIR / "bus_maps"
 GUILD_CALENDARS_DIR = DATA_DIR / "guild_calendars"
 GUILDS_DIR = DATA_DIR / "guilds"
 LEGACY_PATH = DATA_DIR / "config.json"
@@ -47,12 +58,31 @@ DEFAULT_DAILY_DAYS = [0, 1, 2, 3, 4]  # Mon–Fri
 
 
 def _empty_global() -> dict[str, Any]:
-    return {"last_known_uod": None, "last_weather_threat": None}
+    return {
+        "last_known_uod": None,
+        "last_weather_threat": None,
+        "first_uod_of_day": None,
+    }
 
 
 def _empty_calendar() -> dict[str, Any]:
     return {"months": {}}
 
+
+def _empty_subscribers() -> dict[str, Any]:
+    return {"uod": [], "weather": []}
+
+
+def _empty_bus_subscriptions() -> dict[str, Any]:
+    return {"subscriptions": []}
+
+
+def _empty_bus_routes() -> dict[str, Any]:
+    return {"week_key": None, "retrieved_at": None, "routes": []}
+
+
+def _empty_bus_patterns() -> dict[str, Any]:
+    return {"week_key": None, "routes": {}}
 
 
 def _utc_now_iso() -> str:
@@ -152,6 +182,7 @@ def _load_global() -> dict[str, Any]:
             return _empty_global()
         data.setdefault("last_known_uod", None)
         data.setdefault("last_weather_threat", None)
+        data.setdefault("first_uod_of_day", None)
         return data
 
 
@@ -197,6 +228,41 @@ def _save_calendar(data: dict[str, Any]) -> None:
         _atomic_write(CALENDAR_PATH, data)
 
 
+def _parse_user_id_list(raw: Any) -> list[int]:
+    if not isinstance(raw, list):
+        return []
+    out: list[int] = []
+    for item in raw:
+        try:
+            uid = int(item)
+        except (TypeError, ValueError):
+            continue
+        if uid not in out:
+            out.append(uid)
+    return out
+
+
+def _load_subscribers() -> dict[str, Any]:
+    with _lock:
+        data = _read_json(SUBSCRIBERS_PATH)
+        if data is None:
+            data = _empty_subscribers()
+        data["uod"] = _parse_user_id_list(data.get("uod"))
+        data["weather"] = _parse_user_id_list(data.get("weather"))
+        if not SUBSCRIBERS_PATH.exists():
+            _atomic_write(SUBSCRIBERS_PATH, data)
+        return data
+
+
+def _save_subscribers(data: dict[str, Any]) -> None:
+    with _lock:
+        payload = {
+            "uod": _parse_user_id_list(data.get("uod")),
+            "weather": _parse_user_id_list(data.get("weather")),
+        }
+        _atomic_write(SUBSCRIBERS_PATH, payload)
+
+
 def _load_guild_raw(guild_id: int) -> dict[str, Any] | None:
     with _lock:
         _migrate_legacy_locked()
@@ -205,7 +271,7 @@ def _load_guild_raw(guild_id: int) -> dict[str, Any] | None:
 
 def _save_guild(guild_id: int, entry: dict[str, Any]) -> None:
     with _lock:
-        _atomic_write(_guild_path(guild_id), entry)
+        _atomic_write(_guild_path(guild_id), _normalize_guild_entry(entry))
 
 
 def _delete_guild_file(guild_id: int) -> bool:
@@ -247,11 +313,17 @@ def _load_all_guilds() -> dict[int, dict[str, Any]]:
 
 def _default_guild_entry() -> dict[str, Any]:
     return {
+        "guild_name": None,
+        "setup_completed": False,
+        "interactions_enabled": True,
         "channel_id": None,
         "uod_channel_id": None,
         "daily_days": list(DEFAULT_DAILY_DAYS),
         "auto_schedules": [],
         "last_auto_fire": None,
+        "weather_daily_days": list(DEFAULT_DAILY_DAYS),
+        "weather_auto_schedules": [],
+        "last_weather_auto_fire": None,
         "sleeptime_periods": [],
         "uod_change_enabled": True,
         "weather_enabled": False,
@@ -264,6 +336,12 @@ def _normalize_guild_entry(entry: dict[str, Any] | None) -> dict[str, Any]:
     base = _default_guild_entry()
     if not isinstance(entry, dict):
         return base
+
+    name = entry.get("guild_name")
+    if isinstance(name, str) and name.strip():
+        base["guild_name"] = name.strip()
+    else:
+        base["guild_name"] = None
 
     if "channel_id" in entry and entry["channel_id"] is not None:
         try:
@@ -315,6 +393,45 @@ def _normalize_guild_entry(entry: dict[str, Any] | None) -> dict[str, Any]:
         base["last_auto_fire"] = last_fire
     else:
         base["last_auto_fire"] = None
+
+    weather_days = entry.get("weather_daily_days")
+    if isinstance(weather_days, list):
+        weather_cleaned: list[int] = []
+        for d in weather_days:
+            try:
+                di = int(d)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= di <= 6 and di not in weather_cleaned:
+                weather_cleaned.append(di)
+        weather_cleaned.sort()
+        base["weather_daily_days"] = weather_cleaned
+    else:
+        base["weather_daily_days"] = list(DEFAULT_DAILY_DAYS)
+
+    weather_schedules = entry.get("weather_auto_schedules")
+    if isinstance(weather_schedules, list):
+        weather_normalized: list[dict[str, int]] = []
+        weather_seen: set[tuple[int, int, int]] = set()
+        for item in weather_schedules:
+            parsed = _normalize_schedule(item)
+            if parsed is None:
+                continue
+            key = (parsed["weekday"], parsed["hour"], parsed["minute"])
+            if key in weather_seen:
+                continue
+            weather_seen.add(key)
+            weather_normalized.append(parsed)
+        weather_normalized.sort(
+            key=lambda s: (s["weekday"], s["hour"], s["minute"])
+        )
+        base["weather_auto_schedules"] = weather_normalized
+
+    weather_last_fire = entry.get("last_weather_auto_fire")
+    if isinstance(weather_last_fire, str) and weather_last_fire:
+        base["last_weather_auto_fire"] = weather_last_fire
+    else:
+        base["last_weather_auto_fire"] = None
 
     periods = entry.get("sleeptime_periods")
     if isinstance(periods, list):
@@ -376,7 +493,26 @@ def _normalize_guild_entry(entry: dict[str, Any] | None) -> dict[str, Any]:
     else:
         base["bot_admin_ids"] = []
 
+    # Missing key → True when a default channel already exists (pre-field guilds)
+    if "setup_completed" in entry:
+        base["setup_completed"] = bool(entry["setup_completed"])
+    else:
+        base["setup_completed"] = base["channel_id"] is not None
+
+    # Missing key → True so existing guilds keep receiving interactions
+    if "interactions_enabled" in entry:
+        base["interactions_enabled"] = bool(entry["interactions_enabled"])
+    else:
+        base["interactions_enabled"] = True
+
     return base
+
+
+def _guild_allows_automation(entry: dict[str, Any]) -> bool:
+    """True when the guild may receive automatic posts/alerts."""
+    return bool(entry.get("setup_completed")) and bool(
+        entry.get("interactions_enabled", True)
+    )
 
 
 def _normalize_schedule(item: Any) -> dict[str, int] | None:
@@ -517,6 +653,51 @@ def remove_guild(guild_id: int) -> None:
     delete_guild_calendar(guild_id)
 
 
+def touch_guild(guild_id: int, guild_name: str) -> None:
+    """Create or refresh a guild file with the current Discord server name.
+
+    Called on guild join and on bot ready (restart/reconnect).
+    """
+    entry = _guild_entry(guild_id)
+    entry["guild_name"] = str(guild_name).strip() or None
+    _save_guild(guild_id, entry)
+
+
+def get_guild_name(guild_id: int) -> str | None:
+    raw = _load_guild_raw(guild_id)
+    if not raw:
+        return None
+    name = _normalize_guild_entry(raw).get("guild_name")
+    return str(name) if isinstance(name, str) and name else None
+
+
+def is_setup_completed(guild_id: int) -> bool:
+    raw = _load_guild_raw(guild_id)
+    if not raw:
+        return False
+    return bool(_normalize_guild_entry(raw)["setup_completed"])
+
+
+def set_setup_completed(guild_id: int, completed: bool = True) -> None:
+    entry = _guild_entry(guild_id)
+    entry["setup_completed"] = bool(completed)
+    _save_guild(guild_id, entry)
+
+
+def is_interactions_enabled(guild_id: int) -> bool:
+    """Developer kill-switch; default True when unset or no guild file yet."""
+    raw = _load_guild_raw(guild_id)
+    if not raw:
+        return True
+    return bool(_normalize_guild_entry(raw)["interactions_enabled"])
+
+
+def set_interactions_enabled(guild_id: int, enabled: bool) -> None:
+    entry = _guild_entry(guild_id)
+    entry["interactions_enabled"] = bool(enabled)
+    _save_guild(guild_id, entry)
+
+
 def _resolved_uod_channel(entry: dict[str, Any]) -> int | None:
     override = entry.get("uod_channel_id")
     if override is not None:
@@ -530,6 +711,8 @@ def iter_alert_channels() -> list[tuple[int, int]]:
     results: list[tuple[int, int]] = []
     for guild_id, entry in _load_all_guilds().items():
         try:
+            if not _guild_allows_automation(entry):
+                continue
             if not entry.get("uod_change_enabled", True):
                 continue
             channel_id = _resolved_uod_channel(entry)
@@ -670,6 +853,94 @@ def set_last_auto_fire(guild_id: int, fire_key: str) -> None:
     _save_guild(guild_id, entry)
 
 
+def get_weather_daily_days(guild_id: int) -> list[int]:
+    raw = _load_guild_raw(guild_id)
+    return list(_normalize_guild_entry(raw)["weather_daily_days"])
+
+
+def set_weather_daily_days(guild_id: int, days: list[int]) -> list[int]:
+    cleaned: list[int] = []
+    for d in days:
+        di = int(d)
+        if 0 <= di <= 6 and di not in cleaned:
+            cleaned.append(di)
+    cleaned.sort()
+    entry = _guild_entry(guild_id)
+    entry["weather_daily_days"] = cleaned
+    _save_guild(guild_id, entry)
+    return cleaned
+
+
+def toggle_weather_daily_day(guild_id: int, weekday: int) -> list[int]:
+    if not 0 <= weekday <= 6:
+        raise ValueError("weekday must be 0–6")
+    days = get_weather_daily_days(guild_id)
+    if weekday in days:
+        days = [d for d in days if d != weekday]
+    else:
+        days.append(weekday)
+        days.sort()
+    return set_weather_daily_days(guild_id, days)
+
+
+def get_weather_auto_schedules(guild_id: int) -> list[dict[str, int]]:
+    raw = _load_guild_raw(guild_id)
+    return list(_normalize_guild_entry(raw)["weather_auto_schedules"])
+
+
+def add_weather_auto_schedule(
+    guild_id: int, weekday: int, hour: int, minute: int
+) -> bool:
+    """Add a weather schedule. Returns False if it already exists."""
+    parsed = _normalize_schedule(
+        {"weekday": weekday, "hour": hour, "minute": minute}
+    )
+    if parsed is None:
+        raise ValueError("invalid schedule")
+    entry = _guild_entry(guild_id)
+    schedules: list[dict[str, int]] = entry["weather_auto_schedules"]
+    key = (parsed["weekday"], parsed["hour"], parsed["minute"])
+    for existing in schedules:
+        if (existing["weekday"], existing["hour"], existing["minute"]) == key:
+            return False
+    schedules.append(parsed)
+    schedules.sort(key=lambda s: (s["weekday"], s["hour"], s["minute"]))
+    entry["weather_auto_schedules"] = schedules
+    _save_guild(guild_id, entry)
+    return True
+
+
+def remove_weather_auto_schedule(
+    guild_id: int, weekday: int, hour: int, minute: int
+) -> bool:
+    entry = _guild_entry(guild_id)
+    before = len(entry["weather_auto_schedules"])
+    entry["weather_auto_schedules"] = [
+        s
+        for s in entry["weather_auto_schedules"]
+        if not (
+            s["weekday"] == weekday
+            and s["hour"] == hour
+            and s["minute"] == minute
+        )
+    ]
+    if len(entry["weather_auto_schedules"]) == before:
+        return False
+    _save_guild(guild_id, entry)
+    return True
+
+
+def get_last_weather_auto_fire(guild_id: int) -> str | None:
+    raw = _load_guild_raw(guild_id)
+    return _normalize_guild_entry(raw).get("last_weather_auto_fire")
+
+
+def set_last_weather_auto_fire(guild_id: int, fire_key: str) -> None:
+    entry = _guild_entry(guild_id)
+    entry["last_weather_auto_fire"] = fire_key
+    _save_guild(guild_id, entry)
+
+
 def get_sleeptime_periods(guild_id: int) -> list[dict[str, Any]]:
     raw = _load_guild_raw(guild_id)
     return list(_normalize_guild_entry(raw)["sleeptime_periods"])
@@ -782,6 +1053,32 @@ def is_in_sleeptime(
     )
 
 
+def is_uod_change_day_allowed(
+    guild_id: int,
+    when: datetime | None = None,
+) -> bool:
+    """True if Central Time ``when``'s weekday is enabled for UOD change alerts."""
+    moment = when if when is not None else datetime.now(CENTRAL_TZ)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=CENTRAL_TZ)
+    else:
+        moment = moment.astimezone(CENTRAL_TZ)
+    return moment.weekday() in get_daily_days(guild_id)
+
+
+def is_weather_change_day_allowed(
+    guild_id: int,
+    when: datetime | None = None,
+) -> bool:
+    """True if Central Time ``when``'s weekday is enabled for weather change alerts."""
+    moment = when if when is not None else datetime.now(CENTRAL_TZ)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=CENTRAL_TZ)
+    else:
+        moment = moment.astimezone(CENTRAL_TZ)
+    return moment.weekday() in get_weather_daily_days(guild_id)
+
+
 def format_sleeptime_period(period: dict[str, Any]) -> str:
     start = f"{period['start_hour']:02d}:{period['start_minute']:02d}"
     end = f"{period['end_hour']:02d}:{period['end_minute']:02d}"
@@ -797,6 +1094,8 @@ def iter_auto_targets() -> list[dict[str, Any]]:
     """Guilds that can receive scheduled auto UOD posts."""
     results: list[dict[str, Any]] = []
     for guild_id, entry in _load_all_guilds().items():
+        if not _guild_allows_automation(entry):
+            continue
         channel_id = _resolved_uod_channel(entry)
         if channel_id is None:
             continue
@@ -804,9 +1103,37 @@ def iter_auto_targets() -> list[dict[str, Any]]:
             {
                 "guild_id": guild_id,
                 "channel_id": int(channel_id),
-                "daily_days": list(entry["daily_days"]),
                 "auto_schedules": list(entry["auto_schedules"]),
                 "last_auto_fire": entry.get("last_auto_fire"),
+                "sleeptime_periods": list(entry["sleeptime_periods"]),
+            }
+        )
+    return results
+
+
+def _resolved_weather_channel(entry: dict[str, Any]) -> int | None:
+    override = entry.get("weather_channel_id")
+    if override is not None:
+        return int(override)
+    channel_id = entry.get("channel_id")
+    return int(channel_id) if channel_id is not None else None
+
+
+def iter_weather_auto_targets() -> list[dict[str, Any]]:
+    """Guilds that can receive scheduled auto weather posts."""
+    results: list[dict[str, Any]] = []
+    for guild_id, entry in _load_all_guilds().items():
+        if not _guild_allows_automation(entry):
+            continue
+        channel_id = _resolved_weather_channel(entry)
+        if channel_id is None:
+            continue
+        results.append(
+            {
+                "guild_id": guild_id,
+                "channel_id": int(channel_id),
+                "auto_schedules": list(entry["weather_auto_schedules"]),
+                "last_auto_fire": entry.get("last_weather_auto_fire"),
                 "sleeptime_periods": list(entry["sleeptime_periods"]),
             }
         )
@@ -860,6 +1187,68 @@ def set_last_uod(src: str, title: str, *, retrieved_at: str | None = None) -> st
     return when
 
 
+def operational_day_key(now: datetime | None = None) -> str:
+    """Return ``YYYY-MM-DD`` for the operational day starting at ``POLLING_DAY_START_HOUR`` CT.
+
+    Times before that hour belong to the previous calendar day's operational day.
+    """
+    current = now.astimezone(CENTRAL_TZ) if now is not None else datetime.now(CENTRAL_TZ)
+    if current.hour < POLLING_DAY_START_HOUR:
+        current = current - timedelta(days=1)
+    return current.strftime("%Y-%m-%d")
+
+
+def get_first_uod_of_day() -> dict[str, str] | None:
+    """Return ``{src, title, day_key, retrieved_at?}`` for today's first UOD, or None."""
+    raw = _load_global().get("first_uod_of_day")
+    if not isinstance(raw, dict):
+        return None
+    src = raw.get("src")
+    day_key = raw.get("day_key")
+    if not src or not day_key:
+        return None
+    out: dict[str, str] = {
+        "src": str(src),
+        "title": str(raw.get("title") or "Unknown"),
+        "day_key": str(day_key),
+    }
+    retrieved_at = raw.get("retrieved_at")
+    if retrieved_at:
+        out["retrieved_at"] = str(retrieved_at)
+    return out
+
+
+def ensure_first_uod_of_day(src: str, title: str) -> bool:
+    """Seed first UOD for the current operational day if missing/stale.
+
+    Returns True when a new first-of-day entry was written.
+    """
+    day_key = operational_day_key()
+    existing = get_first_uod_of_day()
+    if existing is not None and existing.get("day_key") == day_key:
+        return False
+    when = _utc_now_iso()
+    data = _load_global()
+    data["first_uod_of_day"] = {
+        "src": src,
+        "title": title,
+        "day_key": day_key,
+        "retrieved_at": when,
+    }
+    _save_global(data)
+    log.info("First UOD of day %s recorded: %s (%s)", day_key, title, src)
+    return True
+
+
+def uod_differs_from_first_of_day(src: str) -> bool:
+    """True when ``src`` differs from the seeded first UOD of the current day."""
+    first = get_first_uod_of_day()
+    day_key = operational_day_key()
+    if first is None or first.get("day_key") != day_key:
+        return False
+    return first["src"] != src
+
+
 def is_weather_enabled(guild_id: int) -> bool:
     raw = _load_guild_raw(guild_id)
     return bool(_normalize_guild_entry(raw)["weather_enabled"])
@@ -903,6 +1292,8 @@ def iter_weather_targets() -> list[tuple[int, int]]:
     """Return (guild_id, channel_id) for weather-enabled guilds with a channel."""
     results: list[tuple[int, int]] = []
     for guild_id, entry in _load_all_guilds().items():
+        if not _guild_allows_automation(entry):
+            continue
         if not entry.get("weather_enabled"):
             continue
         override = entry.get("weather_channel_id")
@@ -930,6 +1321,10 @@ def _parse_notified_guild_ids(raw: Any) -> list[int]:
     return out
 
 
+def _parse_notified_user_ids(raw: Any) -> list[int]:
+    return _parse_user_id_list(raw)
+
+
 def get_last_weather_threat() -> dict[str, Any] | None:
     """Return stored weather threat state, or None if unset/inactive."""
     raw = _load_global().get("last_weather_threat")
@@ -948,6 +1343,7 @@ def get_last_weather_threat() -> dict[str, Any] | None:
         "kinds": kinds,
         "summary": summary,
         "notified_guild_ids": _parse_notified_guild_ids(raw.get("notified_guild_ids")),
+        "notified_user_ids": _parse_notified_user_ids(raw.get("notified_user_ids")),
     }
     retrieved_at = raw.get("retrieved_at")
     if retrieved_at:
@@ -961,6 +1357,14 @@ def get_weather_notified_guild_ids() -> set[int]:
     if threat is None or not threat.get("active"):
         return set()
     return set(threat.get("notified_guild_ids") or [])
+
+
+def get_weather_notified_user_ids() -> set[int]:
+    """Users already DM'd for the current weather threat episode."""
+    threat = get_last_weather_threat()
+    if threat is None or not threat.get("active"):
+        return set()
+    return set(threat.get("notified_user_ids") or [])
 
 
 def mark_weather_guilds_notified(guild_ids: list[int]) -> None:
@@ -984,6 +1388,27 @@ def mark_weather_guilds_notified(guild_ids: list[int]) -> None:
     _save_global(data)
 
 
+def mark_weather_users_notified(user_ids: list[int]) -> None:
+    """Record users DM'd for the current active weather threat episode."""
+    if not user_ids:
+        return
+    data = _load_global()
+    raw = data.get("last_weather_threat")
+    if not isinstance(raw, dict) or not raw.get("active"):
+        return
+    notified = _parse_notified_user_ids(raw.get("notified_user_ids"))
+    for uid in user_ids:
+        try:
+            value = int(uid)
+        except (TypeError, ValueError):
+            continue
+        if value not in notified:
+            notified.append(value)
+    raw["notified_user_ids"] = notified
+    data["last_weather_threat"] = raw
+    _save_global(data)
+
+
 def set_last_weather_threat(
     *,
     active: bool,
@@ -993,9 +1418,10 @@ def set_last_weather_threat(
 ) -> str:
     """Persist weather threat state. Returns the ISO-8601 UTC ``retrieved_at``.
 
-    Clears ``notified_guild_ids`` when the threat is inactive or when a new
-    onset begins (inactive → active). Preserves the list while a threat stays
-    active so sleeptime catch-up can avoid re-alerting.
+    Clears ``notified_guild_ids`` and ``notified_user_ids`` when the threat is
+    inactive or when a new onset begins (inactive → active). Preserves both
+    lists while a threat stays active so sleeptime catch-up / DM dedupe can
+    avoid re-alerting.
     """
     when = retrieved_at or _utc_now_iso()
     cleaned_kinds: list[str] = []
@@ -1007,17 +1433,618 @@ def set_last_weather_threat(
     prev_active = isinstance(prev, dict) and bool(prev.get("active"))
     if active and prev_active and isinstance(prev, dict):
         notified = _parse_notified_guild_ids(prev.get("notified_guild_ids"))
+        notified_users = _parse_notified_user_ids(prev.get("notified_user_ids"))
     else:
         notified = []
+        notified_users = []
     data["last_weather_threat"] = {
         "active": bool(active),
         "kinds": cleaned_kinds,
         "summary": summary,
         "retrieved_at": when,
         "notified_guild_ids": notified,
+        "notified_user_ids": notified_users,
     }
     _save_global(data)
     return when
+
+
+def is_uod_subscriber(user_id: int) -> bool:
+    """Return True if ``user_id`` is on the global UOD DM list."""
+    return int(user_id) in _load_subscribers()["uod"]
+
+
+def is_weather_subscriber(user_id: int) -> bool:
+    """Return True if ``user_id`` is on the global weather DM list."""
+    return int(user_id) in _load_subscribers()["weather"]
+
+
+def iter_uod_subscribers() -> list[int]:
+    """Discord user IDs subscribed to UOD change DMs (global, cross-guild)."""
+    return list(_load_subscribers()["uod"])
+
+
+def iter_weather_subscribers() -> list[int]:
+    """Discord user IDs subscribed to weather alert DMs (global, cross-guild)."""
+    return list(_load_subscribers()["weather"])
+
+
+def set_uod_subscriber(user_id: int, enabled: bool) -> bool:
+    """Add or remove a UOD DM subscriber. Returns True if the list changed."""
+    uid = int(user_id)
+    data = _load_subscribers()
+    users: list[int] = list(data["uod"])
+    if enabled:
+        if uid in users:
+            return False
+        users.append(uid)
+    else:
+        if uid not in users:
+            return False
+        users = [u for u in users if u != uid]
+    data["uod"] = users
+    _save_subscribers(data)
+    return True
+
+
+def set_weather_subscriber(user_id: int, enabled: bool) -> bool:
+    """Add or remove a weather DM subscriber. Returns True if the list changed."""
+    uid = int(user_id)
+    data = _load_subscribers()
+    users: list[int] = list(data["weather"])
+    if enabled:
+        if uid in users:
+            return False
+        users.append(uid)
+    else:
+        if uid not in users:
+            return False
+        users = [u for u in users if u != uid]
+    data["weather"] = users
+    _save_subscribers(data)
+    return True
+
+
+def _load_bus_subscriptions() -> dict[str, Any]:
+    with _lock:
+        data = _read_json(BUS_SUBSCRIPTIONS_PATH)
+        if data is None:
+            data = _empty_bus_subscriptions()
+        data["subscriptions"] = _parse_bus_subscriptions(data.get("subscriptions"))
+        if not BUS_SUBSCRIPTIONS_PATH.exists():
+            _atomic_write(BUS_SUBSCRIPTIONS_PATH, data)
+        return data
+
+
+def _save_bus_subscriptions(data: dict[str, Any]) -> None:
+    with _lock:
+        payload = {
+            "subscriptions": _parse_bus_subscriptions(data.get("subscriptions")),
+        }
+        _atomic_write(BUS_SUBSCRIPTIONS_PATH, payload)
+
+
+def _parse_bus_days(raw: Any) -> list[int]:
+    if not isinstance(raw, list) or not raw:
+        return list(DEFAULT_DAILY_DAYS)
+    days: list[int] = []
+    seen: set[int] = set()
+    for item in raw:
+        try:
+            day = int(item)
+        except (TypeError, ValueError):
+            continue
+        if day < 0 or day > 6 or day in seen:
+            continue
+        seen.add(day)
+        days.append(day)
+    return days or list(DEFAULT_DAILY_DAYS)
+
+
+def _parse_bus_subscription(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        user_id = int(raw.get("user_id"))
+        hour = int(raw.get("hour"))
+        minute = int(raw.get("minute"))
+    except (TypeError, ValueError):
+        return None
+    if hour < 0 or hour > 23 or minute < 0 or minute > 59:
+        return None
+    sub_id = str(raw.get("id") or "").strip()
+    route_key = str(raw.get("route_key") or "").strip()
+    direction_key = str(raw.get("direction_key") or "").strip()
+    stop_code = str(raw.get("stop_code") or "").strip()
+    if not sub_id or not route_key or not direction_key or not stop_code:
+        return None
+    last_fire = raw.get("last_fire")
+    return {
+        "id": sub_id,
+        "user_id": user_id,
+        "route_key": route_key,
+        "route_short_name": str(raw.get("route_short_name") or ""),
+        "route_name": str(raw.get("route_name") or ""),
+        "direction_key": direction_key,
+        "direction_name": str(raw.get("direction_name") or ""),
+        "destination": str(raw.get("destination") or ""),
+        "stop_code": stop_code,
+        "stop_name": str(raw.get("stop_name") or stop_code),
+        "hour": hour,
+        "minute": minute,
+        "days": _parse_bus_days(raw.get("days")),
+        "last_fire": str(last_fire) if last_fire else None,
+    }
+
+
+def _parse_bus_subscriptions(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in raw:
+        parsed = _parse_bus_subscription(item)
+        if parsed is None or parsed["id"] in seen_ids:
+            continue
+        seen_ids.add(parsed["id"])
+        out.append(parsed)
+    return out
+
+
+def _new_bus_subscription_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def format_bus_subscription(sub: dict[str, Any]) -> str:
+    """Human-readable one-line summary for a bus DM subscription."""
+    route = sub.get("route_short_name") or "?"
+    stop = sub.get("stop_name") or sub.get("stop_code") or "stop"
+    direction = sub.get("direction_name") or "direction"
+    dest = sub.get("destination") or ""
+    dir_bit = f"{direction} → {dest}" if dest else direction
+    days = sub.get("days") or []
+    if set(days) == set(range(7)):
+        day_bit = "Every day"
+    elif days == list(DEFAULT_DAILY_DAYS):
+        day_bit = "Weekdays"
+    else:
+        day_bit = ", ".join(WEEKDAY_NAMES[d][:3] for d in days if 0 <= d <= 6)
+    time_bit = f"{int(sub['hour']):02d}:{int(sub['minute']):02d}"
+    return f"{route} @ {stop} ({dir_bit}) · {day_bit} {time_bit} CT"
+
+
+def get_bus_subscriptions_for_user(user_id: int) -> list[dict[str, Any]]:
+    uid = int(user_id)
+    return [s for s in _load_bus_subscriptions()["subscriptions"] if s["user_id"] == uid]
+
+
+def iter_bus_subscriptions() -> list[dict[str, Any]]:
+    """All Aggie Spirit DM subscriptions (global)."""
+    return list(_load_bus_subscriptions()["subscriptions"])
+
+
+def add_bus_subscription(
+    user_id: int,
+    *,
+    route_key: str,
+    route_short_name: str,
+    route_name: str,
+    direction_key: str,
+    direction_name: str,
+    destination: str,
+    stop_code: str,
+    stop_name: str,
+    hour: int,
+    minute: int,
+    days: list[int],
+) -> dict[str, Any] | None:
+    """Add a bus DM subscription. Returns the new entry, or None if at the per-user cap."""
+    uid = int(user_id)
+    data = _load_bus_subscriptions()
+    existing = [s for s in data["subscriptions"] if s["user_id"] == uid]
+    if len(existing) >= BUS_MAX_SUBSCRIPTIONS_PER_USER:
+        return None
+    cleaned_days = _parse_bus_days(days)
+    for sub in existing:
+        if (
+            sub["route_key"] == route_key
+            and sub["direction_key"] == direction_key
+            and sub["stop_code"] == stop_code
+            and sub["hour"] == int(hour)
+            and sub["minute"] == int(minute)
+            and sub["days"] == cleaned_days
+        ):
+            return sub
+    entry = {
+        "id": _new_bus_subscription_id(),
+        "user_id": uid,
+        "route_key": str(route_key),
+        "route_short_name": str(route_short_name),
+        "route_name": str(route_name),
+        "direction_key": str(direction_key),
+        "direction_name": str(direction_name),
+        "destination": str(destination or ""),
+        "stop_code": str(stop_code),
+        "stop_name": str(stop_name or stop_code),
+        "hour": int(hour),
+        "minute": int(minute),
+        "days": cleaned_days,
+        "last_fire": None,
+    }
+    data["subscriptions"].append(entry)
+    _save_bus_subscriptions(data)
+    return entry
+
+
+def remove_bus_subscription(user_id: int, subscription_id: str) -> bool:
+    """Remove one subscription owned by ``user_id``. Returns True if removed."""
+    uid = int(user_id)
+    sid = str(subscription_id)
+    data = _load_bus_subscriptions()
+    before = len(data["subscriptions"])
+    data["subscriptions"] = [
+        s
+        for s in data["subscriptions"]
+        if not (s["user_id"] == uid and s["id"] == sid)
+    ]
+    if len(data["subscriptions"]) == before:
+        return False
+    _save_bus_subscriptions(data)
+    return True
+
+
+def remove_all_bus_subscriptions_for_user(user_id: int) -> int:
+    """Remove every bus subscription for ``user_id``. Returns count removed."""
+    uid = int(user_id)
+    data = _load_bus_subscriptions()
+    before = len(data["subscriptions"])
+    data["subscriptions"] = [
+        s for s in data["subscriptions"] if s["user_id"] != uid
+    ]
+    removed = before - len(data["subscriptions"])
+    if removed:
+        _save_bus_subscriptions(data)
+    return removed
+
+
+def set_bus_subscription_last_fire(subscription_id: str, minute_key: str) -> None:
+    """Record the CT minute key last used to DM this subscription."""
+    sid = str(subscription_id)
+    data = _load_bus_subscriptions()
+    changed = False
+    for sub in data["subscriptions"]:
+        if sub["id"] == sid:
+            sub["last_fire"] = str(minute_key)
+            changed = True
+            break
+    if changed:
+        _save_bus_subscriptions(data)
+
+
+def bus_routes_week_key(now: datetime | None = None) -> str:
+    """Monday date (YYYY-MM-DD) for the current bus-routes cache week.
+
+    The week rolls at Monday ``POLLING_DAY_START_HOUR`` CT (default 7:00 AM).
+    Times before that boundary still belong to the previous Monday's week.
+    """
+    current = now.astimezone(CENTRAL_TZ) if now is not None else datetime.now(CENTRAL_TZ)
+    monday = (current - timedelta(days=current.weekday())).replace(
+        hour=0,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    week_start = monday.replace(
+        hour=POLLING_DAY_START_HOUR,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    if current < week_start:
+        monday = monday - timedelta(days=7)
+    return monday.date().isoformat()
+
+
+def _load_bus_routes() -> dict[str, Any]:
+    with _lock:
+        data = _read_json(BUS_ROUTES_PATH)
+        if data is None:
+            data = _empty_bus_routes()
+        week_key = data.get("week_key")
+        data["week_key"] = str(week_key) if week_key else None
+        retrieved = data.get("retrieved_at")
+        data["retrieved_at"] = str(retrieved) if retrieved else None
+        routes = data.get("routes")
+        data["routes"] = routes if isinstance(routes, list) else []
+        if not BUS_ROUTES_PATH.exists():
+            _atomic_write(BUS_ROUTES_PATH, data)
+        return data
+
+
+def _save_bus_routes(data: dict[str, Any]) -> None:
+    with _lock:
+        payload = {
+            "week_key": data.get("week_key"),
+            "retrieved_at": data.get("retrieved_at"),
+            "routes": data.get("routes") if isinstance(data.get("routes"), list) else [],
+        }
+        _atomic_write(BUS_ROUTES_PATH, payload)
+
+
+def get_bus_routes_cache() -> dict[str, Any] | None:
+    """Return cached route payload for the **current** week, or None if stale/empty.
+
+    Shape: ``{ "week_key", "retrieved_at", "routes": [ ... ] }``.
+    """
+    data = _load_bus_routes()
+    routes = data.get("routes") or []
+    if not routes:
+        return None
+    if data.get("week_key") != bus_routes_week_key():
+        return None
+    return {
+        "week_key": data["week_key"],
+        "retrieved_at": data.get("retrieved_at"),
+        "routes": list(routes),
+    }
+
+
+def set_bus_routes_cache(routes: list[dict[str, Any]], *, week_key: str | None = None) -> str:
+    """Persist serialized Aggie Spirit routes for ``week_key`` (default: current week)."""
+    key = week_key or bus_routes_week_key()
+    when = _utc_now_iso()
+    _save_bus_routes(
+        {
+            "week_key": key,
+            "retrieved_at": when,
+            "routes": list(routes),
+        }
+    )
+    return when
+
+
+def clear_bus_routes_cache() -> bool:
+    """Wipe the cached route list. Returns True if anything was cleared."""
+    data = _load_bus_routes()
+    if not data.get("routes") and not data.get("week_key"):
+        return False
+    _save_bus_routes(_empty_bus_routes())
+    return True
+
+
+def clear_bus_patterns_cache() -> bool:
+    """Wipe cached stops/paths for all routes. Returns True if anything was cleared."""
+    data = _load_bus_patterns()
+    if not data.get("week_key") and not (data.get("routes") or {}):
+        return False
+    _save_bus_patterns(_empty_bus_patterns())
+    return True
+
+
+def clear_bus_caches() -> dict[str, Any]:
+    """Wipe route list, stop/path, and map PNG caches unconditionally.
+
+    Used by ``/bus_forced``. Returns
+    ``{"routes_cleared": bool, "patterns_cleared": bool, "maps_removed": int}``.
+    """
+    routes_cleared = clear_bus_routes_cache()
+    patterns_cleared = clear_bus_patterns_cache()
+    maps_removed = _clear_bus_maps(keep_week=None)
+    log.info(
+        "Cleared Aggie Spirit caches (routes=%s patterns=%s maps_removed=%s)",
+        routes_cleared,
+        patterns_cleared,
+        maps_removed,
+    )
+    return {
+        "routes_cleared": routes_cleared,
+        "patterns_cleared": patterns_cleared,
+        "maps_removed": maps_removed,
+    }
+
+
+def invalidate_stale_bus_routes_cache() -> bool:
+    """Clear route/stop/map caches when their week_key is older than the current week.
+
+    Called from the bus poll so Monday 07:00 CT rolls the caches without waiting
+    for a subscribe. Returns True if anything was cleared.
+    """
+    current = bus_routes_week_key()
+    cleared = False
+
+    data = _load_bus_routes()
+    week_key = data.get("week_key")
+    if week_key or (data.get("routes") or []):
+        if week_key != current:
+            _save_bus_routes(_empty_bus_routes())
+            log.info(
+                "Cleared stale Aggie Spirit route cache (was week %s, now %s)",
+                week_key,
+                current,
+            )
+            cleared = True
+
+    if invalidate_stale_bus_patterns_cache(current_week=current):
+        cleared = True
+    return cleared
+
+
+def _load_bus_patterns() -> dict[str, Any]:
+    with _lock:
+        data = _read_json(BUS_PATTERNS_PATH)
+        if data is None:
+            data = _empty_bus_patterns()
+        week_key = data.get("week_key")
+        data["week_key"] = str(week_key) if week_key else None
+        routes = data.get("routes")
+        data["routes"] = routes if isinstance(routes, dict) else {}
+        if not BUS_PATTERNS_PATH.exists():
+            _atomic_write(BUS_PATTERNS_PATH, data)
+        return data
+
+
+def _save_bus_patterns(data: dict[str, Any]) -> None:
+    with _lock:
+        routes = data.get("routes") if isinstance(data.get("routes"), dict) else {}
+        payload = {
+            "week_key": data.get("week_key"),
+            "routes": routes,
+        }
+        _atomic_write(BUS_PATTERNS_PATH, payload)
+
+
+def _bus_map_path(week_key: str, route_key: str, direction_key: str) -> Path:
+    safe_route = "".join(c if c.isalnum() or c in "-_" else "_" for c in route_key)[:80]
+    safe_dir = "".join(
+        c if c.isalnum() or c in "-_" else "_" for c in direction_key
+    )[:80]
+    return BUS_MAPS_DIR / week_key / f"{safe_route}__{safe_dir}.png"
+
+
+def _bus_map_meta_path(week_key: str, route_key: str, direction_key: str) -> Path:
+    return _bus_map_path(week_key, route_key, direction_key).with_suffix(".meta.json")
+
+
+def _clear_bus_maps(*, keep_week: str | None = None) -> int:
+    """Delete cached map PNGs. If ``keep_week`` is set, only remove other weeks."""
+    if not BUS_MAPS_DIR.exists():
+        return 0
+    removed = 0
+    with _lock:
+        for child in list(BUS_MAPS_DIR.iterdir()):
+            if keep_week is not None and child.is_dir() and child.name == keep_week:
+                continue
+            if child.is_file():
+                child.unlink(missing_ok=True)
+                removed += 1
+                continue
+            if child.is_dir():
+                for f in child.glob("*.png"):
+                    f.unlink(missing_ok=True)
+                    removed += 1
+                for f in child.glob("*.meta.json"):
+                    f.unlink(missing_ok=True)
+                try:
+                    child.rmdir()
+                except OSError:
+                    pass
+    return removed
+
+
+def invalidate_stale_bus_patterns_cache(*, current_week: str | None = None) -> bool:
+    """Clear per-route stop/path cache + map PNGs when the week rolls."""
+    current = current_week or bus_routes_week_key()
+    data = _load_bus_patterns()
+    week_key = data.get("week_key")
+    routes = data.get("routes") or {}
+    if not week_key and not routes:
+        _clear_bus_maps(keep_week=current)
+        return False
+    if week_key == current:
+        _clear_bus_maps(keep_week=current)
+        return False
+    _save_bus_patterns(_empty_bus_patterns())
+    removed = _clear_bus_maps(keep_week=current)
+    log.info(
+        "Cleared stale Aggie Spirit stop/map cache (was week %s, now %s; maps removed=%s)",
+        week_key,
+        current,
+        removed,
+    )
+    return True
+
+
+def get_bus_pattern_cache(route_key: str) -> dict[str, Any] | None:
+    """Return cached pattern payload for ``route_key`` in the current week, or None."""
+    data = _load_bus_patterns()
+    if data.get("week_key") != bus_routes_week_key():
+        return None
+    routes = data.get("routes") or {}
+    entry = routes.get(str(route_key))
+    if not isinstance(entry, dict):
+        return None
+    directions = entry.get("directions")
+    if not isinstance(directions, dict) or not directions:
+        return None
+    return {
+        "retrieved_at": entry.get("retrieved_at"),
+        "directions": directions,
+    }
+
+
+def set_bus_pattern_cache(
+    route_key: str,
+    directions: dict[str, Any],
+    *,
+    week_key: str | None = None,
+) -> str:
+    """Persist stops/path geometry for one route for ``week_key``."""
+    key = week_key or bus_routes_week_key()
+    when = _utc_now_iso()
+    data = _load_bus_patterns()
+    if data.get("week_key") != key:
+        data = _empty_bus_patterns()
+        data["week_key"] = key
+    routes = data.get("routes")
+    if not isinstance(routes, dict):
+        routes = {}
+    routes[str(route_key)] = {
+        "retrieved_at": when,
+        "directions": directions,
+    }
+    data["routes"] = routes
+    data["week_key"] = key
+    _save_bus_patterns(data)
+    return when
+
+
+def get_bus_map_png(route_key: str, direction_key: str) -> bytes | None:
+    """Return cached route-map PNG bytes for the current week, or None."""
+    week = bus_routes_week_key()
+    path = _bus_map_path(week, route_key, direction_key)
+    if not path.is_file():
+        return None
+    try:
+        return path.read_bytes()
+    except OSError:
+        log.exception("Failed to read bus map %s", path)
+        return None
+
+
+def get_bus_map_meta(route_key: str, direction_key: str) -> dict[str, Any] | None:
+    """Return projection metadata for a cached route map, or None."""
+    week = bus_routes_week_key()
+    path = _bus_map_meta_path(week, route_key, direction_key)
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        log.exception("Failed to read bus map meta %s", path)
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def set_bus_map_png(
+    route_key: str,
+    direction_key: str,
+    png_bytes: bytes,
+    *,
+    meta: dict[str, Any] | None = None,
+) -> Path:
+    """Write a route-map PNG under ``data/bus_maps/<week_key>/``."""
+    week = bus_routes_week_key()
+    path = _bus_map_path(week, route_key, direction_key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(png_bytes)
+    tmp.replace(path)
+    if meta is not None:
+        meta_path = _bus_map_meta_path(week, route_key, direction_key)
+        meta_tmp = meta_path.with_suffix(meta_path.suffix + ".tmp")
+        meta_tmp.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        meta_tmp.replace(meta_path)
+    return path
 
 
 def _calendar_month_key(year: int, month: int) -> str:

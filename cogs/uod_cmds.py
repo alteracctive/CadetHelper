@@ -9,7 +9,14 @@ from discord.ext import commands
 import storage
 from cogs.errors import bot_manager_check, send_manage_guild_error
 from config import log
-from posting import broadcast_uod, set_alert_channel, set_uod_alert_channel
+from posting import (
+    bot_can_post,
+    broadcast_uod,
+    can_dm_user,
+    send_uod_to_channel,
+    set_alert_channel,
+    set_uod_alert_channel,
+)
 from uod import build_uod_embed, fetch_uod
 from views import (
     AutoScheduleView,
@@ -84,6 +91,57 @@ class UodCog(commands.Cog):
             retrieved_at=stored.get("retrieved_at"),
         )
         await interaction.response.send_message(embed=embed)
+
+    @uod.command(
+        name="subscribe",
+        description="DM me when UOD differs from the first of the day (7 AM CT; global)",
+    )
+    @app_commands.describe(
+        enabled="True to subscribe to UOD change DMs, false to unsubscribe"
+    )
+    async def uod_subscribe(
+        self,
+        interaction: discord.Interaction,
+        enabled: bool,
+    ) -> None:
+        user = interaction.user
+        if not enabled:
+            was_subscribed = storage.is_uod_subscriber(user.id)
+            storage.set_uod_subscriber(user.id, False)
+            log.info("User %s unsubscribed from UOD DMs", user)
+            await interaction.response.send_message(
+                "You will no longer receive UOD change DMs."
+                if was_subscribed
+                else "You were not subscribed to UOD change DMs.",
+                ephemeral=True,
+            )
+            return
+
+        if storage.is_uod_subscriber(user.id):
+            await interaction.response.send_message(
+                "You are already subscribed to UOD change DMs.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await can_dm_user(user):
+            await interaction.followup.send(
+                "I can't DM you. Enable **Allow direct messages from server members** "
+                "in Discord Privacy Settings (for a server we share), then try again.",
+                ephemeral=True,
+            )
+            return
+
+        storage.set_uod_subscriber(user.id, True)
+        log.info("User %s subscribed to UOD DMs", user)
+        await interaction.followup.send(
+            "Subscribed. When the Corps Uniform of the Day **changes from the "
+            "first UOD of the day** (day starts 7:00 AM CT), I'll DM you. "
+            "This applies across all servers that use CadetHelper. "
+            "Use `/uod subscribe false` to stop.",
+            ephemeral=True,
+        )
 
     @uod.command(
         name="channel",
@@ -188,7 +246,7 @@ class UodCog(commands.Cog):
 
     @uod.command(
         name="daily",
-        description="Choose which days of the week can receive scheduled auto UOD posts",
+        description="Choose which weekdays allow automatic UOD change alerts",
     )
     @bot_manager_check()
     async def uod_daily(self, interaction: discord.Interaction) -> None:
@@ -266,9 +324,40 @@ class UodCog(commands.Cog):
         name="uod_forced",
         description="Fetch the live UOD from the Corps site and update stored value",
     )
+    @app_commands.describe(
+        channel=(
+            "Optional text channel for this server's change alert "
+            "(defaults to this server's UOD/default channel; other servers still fan out)"
+        ),
+    )
     @bot_manager_check()
-    async def uod_forced_command(self, interaction: discord.Interaction) -> None:
+    async def uod_forced_command(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | None = None,
+    ) -> None:
         await interaction.response.defer(ephemeral=True)
+
+        if channel is not None:
+            if interaction.guild is None:
+                await interaction.followup.send(
+                    "Choose a channel while running this command in a server.",
+                    ephemeral=True,
+                )
+                return
+            if channel.guild.id != interaction.guild.id:
+                await interaction.followup.send(
+                    "Please choose a text channel in this server.",
+                    ephemeral=True,
+                )
+                return
+            if not bot_can_post(interaction.guild, channel):
+                await interaction.followup.send(
+                    f"I need **Send Messages** and **Embed Links** in "
+                    f"{channel.mention}. Fix my permissions and try again.",
+                    ephemeral=True,
+                )
+                return
 
         try:
             uod = await fetch_uod()
@@ -291,13 +380,15 @@ class UodCog(commands.Cog):
         previous = storage.get_last_uod()
         changed = previous is None or previous["src"] != src
 
+        storage.ensure_first_uod_of_day(src, title)
         retrieved_at = storage.set_last_uod(src, title)
         log.info(
-            "Force UOD update by %s: %s (%s) changed=%s",
+            "Force UOD update by %s: %s (%s) changed=%s channel=%s",
             interaction.user,
             title,
             src,
             changed,
+            channel.id if channel is not None else None,
         )
 
         result_embed = build_uod_embed(
@@ -307,13 +398,45 @@ class UodCog(commands.Cog):
             retrieved_at=retrieved_at,
         )
         if changed:
-            sent = await broadcast_uod(title, src, retrieved_at=retrieved_at)
-            await interaction.followup.send(
-                f"Updated stored UOD to **{title}** "
-                f"(changed; posted to {sent} alert channel(s)).",
-                ephemeral=True,
-                embed=result_embed,
-            )
+            if channel is not None:
+                ok = await send_uod_to_channel(
+                    channel.id,
+                    title,
+                    src,
+                    retrieved_at=retrieved_at,
+                )
+                sent = await broadcast_uod(
+                    title,
+                    src,
+                    retrieved_at=retrieved_at,
+                    exclude_guild_id=interaction.guild.id,
+                )
+                if ok:
+                    sent += 1
+                    await interaction.followup.send(
+                        f"Updated stored UOD to **{title}** "
+                        f"(changed; posted in {channel.mention}"
+                        f"{f' and {sent - 1} other alert channel(s)' if sent > 1 else ''}).",
+                        ephemeral=True,
+                        embed=result_embed,
+                    )
+                else:
+                    await interaction.followup.send(
+                        f"Updated stored UOD to **{title}** "
+                        f"(changed; failed to post in {channel.mention}"
+                        f"{f'; posted to {sent} other alert channel(s)' if sent else ''}). "
+                        "Check my permissions there.",
+                        ephemeral=True,
+                        embed=result_embed,
+                    )
+            else:
+                sent = await broadcast_uod(title, src, retrieved_at=retrieved_at)
+                await interaction.followup.send(
+                    f"Updated stored UOD to **{title}** "
+                    f"(changed; posted to {sent} alert channel(s)).",
+                    ephemeral=True,
+                    embed=result_embed,
+                )
         else:
             await interaction.followup.send(
                 f"Fetched live UOD — still **{title}** (no change; alerts not re-sent).",

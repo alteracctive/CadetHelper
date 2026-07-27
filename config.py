@@ -23,25 +23,50 @@ AGGIE_MAROON = 0x500000
 CHECK_INTERVAL_MINUTES = 30
 CENTRAL_TZ = ZoneInfo("America/Chicago")
 AUTO_CHECK_SECONDS = 30
+# Operational day for UOD/weather polling and "first UOD of the day" (subscriber DMs).
+# Polling is paused from midnight until this hour CT; the first poll runs at 7:00 AM.
+POLLING_DAY_START_HOUR = 7
 
 # Texas A&M main campus (near MSC / Academic core)
 TAMU_LAT = 30.6187
 TAMU_LON = -96.3365
 WEATHER_CHECK_MINUTES = 10
+BUS_CHECK_SECONDS = 60  # Aggie Spirit DM subscription schedule poll
+BUS_MAX_SUBSCRIPTIONS_PER_USER = 10
+# Route/stop/map caches roll at Monday ``POLLING_DAY_START_HOUR`` CT; next use refetches.
+BUS_MAP_OUTPUT_SIZE = 512
+BUS_MAP_MAX_TILES = 25  # OSM stitch budget when rendering a route map
+AGGIE_SPIRIT_BASE = "https://aggiespirit.ts.tamu.edu"
 WEATHER_LOOKAHEAD_MINUTES = 120  # rain/thunder + temp high/low window
 WEATHER_POP_THRESHOLD = 50
+# Threat detection uses IEM HRRR reflectivity inside this radius of campus
+WEATHER_THREAT_RANGE_MILES = 5
 NWS_POINTS_URL = f"https://api.weather.gov/points/{TAMU_LAT},{TAMU_LON}"
 CORPS_WX_URL = "https://corpswx.dsaapps.tamu.edu/"
-RAINVIEWER_MAPS_URL = "https://api.rainviewer.com/public/weather-maps.json"
+# Iowa State IEM: NCEP HRRR simulated reflectivity forecast rasters (free, no key)
+IEM_HRRR_DIR = "https://mesonet.agron.iastate.edu/data/gis/images/4326/hrrr"
+IEM_HRRR_LATEST_META_URL = f"{IEM_HRRR_DIR}/refd_1080.json"
+# Default world-file georeference for IEM HRRR REFD PNGs (also read from .wld when present)
+IEM_HRRR_UL_X = -126.0
+IEM_HRRR_UL_Y = 50.0
+IEM_HRRR_X_RES = 0.02
+IEM_HRRR_Y_RES = -0.02
+IEM_HRRR_STEP_MINUTES = 15
+IEM_HRRR_MAX_MINUTE = 1080  # 18-hour forecast
 # /weather show map: crop to this radius around campus, then scale for Discord
-WEATHER_MAP_RANGE_MILES = 30
+WEATHER_MAP_RANGE_MILES = 15
 WEATHER_MAP_BASE_ZOOM = 10  # OSM basemap detail
-WEATHER_MAP_RADAR_ZOOM = 7  # RainViewer free tier max (higher = watermark tiles)
 WEATHER_MAP_OUTPUT_SIZE = 512
-# Radar loop GIF: RainViewer past (~2h) + nowcast when present; blend to 5-min steps
+# Radar loop GIF: IEM HRRR forecast (~2h ahead); blend 15-min steps to 5-min frames
 WEATHER_MAP_GIF_INTERVAL_MINUTES = 5
 WEATHER_MAP_GIF_FRAME_MS = 350
 OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+# OSM tile servers require an identifying UA (not a generic browser string).
+# https://operations.osmfoundation.org/policies/tiles/
+OSM_TILE_HEADERS = {
+    "User-Agent": "CadetHelper/1.0 (Discord bot; +https://github.com/CadetHelper)",
+    "Accept": "image/png,image/*;q=0.8,*/*;q=0.5",
+}
 
 HTTP_HEADERS = {
     "User-Agent": (

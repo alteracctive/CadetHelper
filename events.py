@@ -24,8 +24,10 @@ from config import (
 )
 from embeds import widen_embed
 
-# Discord: 5 rows × 5 buttons. Keep row 4 for Prev/Next/Back/Close → max 20 day buttons.
-MAX_DAY_BUTTONS = 20
+# Discord: 5 rows × 5 buttons. Row 4 is always Prev/Next[/Back]/Close.
+# Rows 0–3 hold up to 20 day buttons; when more event days exist, show 19 + a cycle button.
+MAX_DAY_BUTTON_SLOTS = 20
+DAY_BUTTONS_PER_PAGE = MAX_DAY_BUTTON_SLOTS - 1
 
 # Keyword → emoji (stable order when a day/event matches several).
 _EMOJI_FOOTBALL = "🏈"
@@ -441,22 +443,67 @@ def format_event_when(event: CorpsEvent) -> str:
     )
 
 
-def _mini_calendar(year: int, month: int) -> str:
-    """Plain text calendar (weeks start Monday) in a code block."""
-    cal = calendar.TextCalendar(firstweekday=0)
-    return f"```\n{cal.formatmonth(year, month).rstrip()}\n```"
+def _mini_calendar(
+    year: int,
+    month: int,
+    event_days: set[int] | None = None,
+) -> str:
+    """Text calendar (weeks start Monday). Event days use ANSI bold in a code block."""
+    event_days = event_days or set()
+    cal = calendar.Calendar(firstweekday=0)
+    month_name = calendar.month_name[month]
+    # Match calendar.TextCalendar.formatmonth header width (20 chars for Mo-Su grid).
+    header = f"{month_name} {year}".center(20).rstrip()
+    lines = [header, "Mo Tu We Th Fr Sa Su"]
+    for week in cal.monthdayscalendar(year, month):
+        cells: list[str] = []
+        for day in week:
+            if day == 0:
+                cells.append("  ")
+            elif day in event_days:
+                # Discord ```ansi``` supports bold; escape codes are zero-width.
+                cells.append(f"\u001b[1m{day:2d}\u001b[0m")
+            else:
+                cells.append(f"{day:2d}")
+        lines.append(" ".join(cells))
+    return "```ansi\n" + "\n".join(lines) + "\n```"
 
 
-def day_buttons_for_month(by_day: dict[int, list[CorpsEvent]]) -> list[int]:
-    """Days that get buttons, capped at MAX_DAY_BUTTONS."""
-    return sorted(by_day)[:MAX_DAY_BUTTONS]
+def all_event_days(by_day: dict[int, list[CorpsEvent]]) -> list[int]:
+    """Sorted calendar days that have at least one event."""
+    return sorted(by_day)
+
+
+def day_button_page_count(by_day: dict[int, list[CorpsEvent]]) -> int:
+    """How many day-button pages are needed (1 when empty or all fit)."""
+    n = len(by_day)
+    if n <= MAX_DAY_BUTTON_SLOTS:
+        return 1
+    return (n + DAY_BUTTONS_PER_PAGE - 1) // DAY_BUTTONS_PER_PAGE
+
+
+def day_buttons_for_month(
+    by_day: dict[int, list[CorpsEvent]],
+    *,
+    page: int = 0,
+) -> list[int]:
+    """Event days for one button page (rows 0–3).
+
+    Up to 20 days when they all fit. When there are more, one slot is reserved
+    for a page-cycle button (19 days per page).
+    """
+    days = all_event_days(by_day)
+    if len(days) <= MAX_DAY_BUTTON_SLOTS:
+        return days
+    page_count = day_button_page_count(by_day)
+    page = page % page_count
+    start = page * DAY_BUTTONS_PER_PAGE
+    return days[start : start + DAY_BUTTONS_PER_PAGE]
 
 
 def _event_day_list(
     month: int,
     by_day: dict[int, list[CorpsEvent]],
-    *,
-    button_days: list[int],
 ) -> str:
     if not by_day:
         return "_No events this month._"
@@ -467,13 +514,7 @@ def _event_day_list(
             prefix = "".join(display_emojis(event))
             mid = f" {prefix}" if prefix else ""
             lines.append(f"• **{date_label}**{mid} — {event.title}")
-    body = "\n".join(lines)
-    if any(d not in button_days for d in by_day):
-        body += (
-            "\n\n_Some event days could not fit as buttons "
-            "(Discord limit); use the list above._"
-        )
-    return body
+    return "\n".join(lines)
 
 
 def _apply_retrieved(
@@ -498,11 +539,10 @@ def build_calendar_month_embed(
     retrieved_at: str | datetime | None = None,
 ) -> discord.Embed:
     month_name = calendar.month_name[month]
-    button_days = day_buttons_for_month(by_day)
     description = (
-        f"{_mini_calendar(year, month)}\n"
+        f"{_mini_calendar(year, month, set(by_day))}\n"
         f"**Events** (tap a day button below for details)\n"
-        f"{_event_day_list(month, by_day, button_days=button_days)}"
+        f"{_event_day_list(month, by_day)}"
     )
     embed = widen_embed(
         discord.Embed(

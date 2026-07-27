@@ -4,9 +4,9 @@ Read this file before changing CadetHelper code. Prefer these conventions over i
 
 ## What this project is
 
-CadetHelper is a **multi-server Discord bot** (Python + `discord.py`) that polls the Texas A&M Corps of Cadets WordPress REST API for Uniform of the Day (UOD) changes and posts a maroon embed to each configured guild channel. It can also post opt-in rain/thunder alerts for Texas A&M main campus using the National Weather Service API.
+CadetHelper is a **multi-server Discord bot** (Python + `discord.py`) that polls the Texas A&M Corps of Cadets WordPress REST API for Uniform of the Day (UOD) changes and posts a maroon embed to each configured guild channel. It can also post opt-in rain/thunder alerts for Texas A&M main campus using the National Weather Service API, and optional personal Aggie Spirit bus ETA DMs via the public Ride Systems tracker.
 
-It does **not** scrape authenticated intranet pages or handle SSO/cookies.
+It does **not** scrape authenticated intranet pages or handle SSO/login cookies. Public Aggie Spirit fetches use only the tracker’s anonymous CSRF cookie + token (same as the website).
 
 ## Architecture
 
@@ -17,21 +17,28 @@ It does **not** scrape authenticated intranet pages or handle SSO/cookies.
 | `config.py` | Env/token, constants, logging (`cadethelper`) |
 | `uod.py` | WP REST fetch + UOD embed builder |
 | `events.py` | Tribe Events REST fetch + calendar month/day embeds |
-| `weather.py` | NWS hourly fetch + rain/thunder threat detection + Corps flag status + radar GIF loop + embeds |
-| `posting.py` | Channel resolve/permissions, send + broadcast (UOD + weather) |
+| `weather.py` | NWS hourly fetch + rain/thunder threat detection + Corps flag status + IEM HRRR forecast radar GIF + embeds |
+| `bus.py` | Aggie Spirit (Ride Systems) routes/stops/next ETAs + bus DM embed |
+| `posting.py` | Channel resolve/permissions, send + broadcast (UOD + weather channels and DM subscribers) |
 | `embeds.py` | Shared embed helpers (e.g. widen layout) |
-| `views.py` | Ephemeral UI panels (`/setup` wizard, `/uod daily`, `/uod auto`, `/sleeptime`, `/help` tabs, `/calendar`) |
+| `views.py` | Ephemeral UI panels (`/setup` wizard, `/uod daily`, `/uod auto`, `/weather daily`, `/weather auto`, `/sleeptime`, `/help` tabs, `/calendar`, `/bus eta`, `/bus map`, `/bus subscribe`, `/bus unsubscribe`) |
 | `cogs/admin.py` | `/setup`, `/sleeptime` |
-| `cogs/uod_cmds.py` | `/help`, `/uod` group (`show`, `announce`, `channel`, `change`, `daily`, `auto`), `/uod_forced` |
-| `cogs/weather_cmds.py` | `/weather` group (`change`, `channel`, `show`) |
+| `cogs/uod_cmds.py` | `/help`, `/uod` group (`show`, `announce`, `subscribe`, `channel`, `change`, `daily`, `auto`), `/uod_forced` |
+| `cogs/weather_cmds.py` | `/weather` group (`change`, `channel`, `show`, `subscribe`, `daily`, `auto`), `/weather_alert` |
+| `cogs/bus_cmds.py` | `/bus` group (`eta`, `map`, `subscribe`, `unsubscribe`), `/bus_forced` |
 | `cogs/calendar_cmds.py` | `/calendar`, `/calendar_forced`, `/calendar_admin` |
-| `cogs/utility.py` | `/ping` |
+| `cogs/utility.py` | `/ping`, `/link`, `/uptime` |
 | `cogs/lifecycle.py` | `on_ready` / guild join-remove, command sync |
-| `cogs/polling.py` | UOD change poll + Central Time auto-post + weather threat loops |
+| `cogs/polling.py` | UOD change poll + Central Time auto-post (UOD + weather) + weather threat loops + bus DM schedule poll |
 | `cogs/errors.py` | Shared Manage Server / Bot Admin checks and error replies |
 | `storage.py` | JSON persistence for per-guild channel config + last known UOD + weather state |
-| `data/global.json` | Shared runtime state: `last_known_uod`, `last_weather_threat` (gitignored) |
+| `data/global.json` | Shared runtime state: `last_known_uod`, `last_weather_threat`, `first_uod_of_day` (gitignored) |
 | `data/calendar.json` | Cached Corps calendar months (gitignored). Created on first `/calendar` use |
+| `data/subscribers.json` | Global DM opt-ins: `uod` / `weather` lists of Discord user IDs (gitignored). Same file for both; subscription is per-user across all servers |
+| `data/bus_subscriptions.json` | Global Aggie Spirit DM schedules (gitignored): route/direction/stop + weekdays + CT time per user |
+| `data/bus_routes.json` | Cached Aggie Spirit route list for the current week (gitignored); cleared Monday 07:00 CT, refilled on next `/bus subscribe` |
+| `data/bus_patterns.json` | Cached per-route stops + path geometry for the current week (gitignored); lazy-filled the first time a user opens that route’s stops |
+| `data/bus_maps/` | Cached route-map PNGs (`<week>/<route>__<direction>.png`) for the current week (gitignored) |
 | `data/guild_calendars/<guild_id>.json` | Per-server calendar overlays: hidden Corps ids, title/emoji overrides, custom events (gitignored) |
 | `data/guilds/<guild_id>.json` | Per-server channel/schedule/toggle config (gitignored). Created automatically |
 | `.env` | `DISCORD_TOKEN` only (gitignored) |
@@ -51,7 +58,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/cookies.
 - Query by month with `start_date` / `end_date` (Central Time wall strings), `per_page=50`, paginate via `page` / `total_pages`
 - Fields used: `id`, `title`, `url`, `all_day`, `start_date`, `end_date` (timezone `America/Chicago`)
 - Same `HTTP_HEADERS` User-Agent as UOD; no login/SSO
-- Cached per month in `data/calendar.json` under `months["YYYY-MM"]` = `{ "retrieved_at": "<ISO-8601 UTC>", "events": [ ... ] }`. Fresh cache (age < `CALENDAR_CACHE_DAYS`, default **4**) is served to all users; the next request after expiry re-fetches Tribe and updates storage. Buttons only for days that have events (Discord 25-component limit; empty days appear in the text calendar only)
+- Cached per month in `data/calendar.json` under `months["YYYY-MM"]` = `{ "retrieved_at": "<ISO-8601 UTC>", "events": [ ... ] }`. Fresh cache (age < `CALENDAR_CACHE_DAYS`, default **4**) is served to all users; the next request after expiry re-fetches Tribe and updates storage. Buttons only for days that have events (rows 0–3, max 20; when more than 20 event days, show 19 + a **More** cycle button). Previous/Next/Close[/Back] always on the bottom row. Empty days appear in the text calendar only; event days are bold in the mini-calendar
 - Event keyword emojis (list lines + day button labels; multiple shown when several apply): 🏈 (`vs` / `at` / `Texas A&M`), 🏃 (`Corps Run`), 🎉 (`holiday`), 🫡 (`review` / `Silver Taps`), 📚 (`Reading Day` / `exam`/`exams`)
 - Browseable range: January 2025 through December 2028 (`CALENDAR_MIN_*` / `CALENDAR_MAX_*`); Previous/Next disabled at the edges
 - Per-guild overlays (`data/guild_calendars/<guild_id>.json`): `hidden_ids` (Corps events removed for that server), `overrides` (`title` / `emoji` for Corps events), `custom` (server-only events with date + name + optional emoji). Applied only when viewing `/calendar` in that guild. Managed via `/calendar_admin`
@@ -61,68 +68,104 @@ It does **not** scrape authenticated intranet pages or handle SSO/cookies.
 - NWS API (no API key): resolve `https://api.weather.gov/points/{TAMU_LAT},{TAMU_LON}` then fetch `forecastHourly`
 - Fixed campus point: ~`30.6187, -96.3365` (MSC / Academic core)
 - Threat window: hourly periods overlapping **now … now+`WEATHER_LOOKAHEAD_MINUTES`** (default **120** / 2 hours)
-- Threat if forecast text matches rain/thunder keywords **or** PoP ≥ `WEATHER_POP_THRESHOLD` (50)
-- Same window: report predicted **temp high/low** (°F) from NWS hourly periods
+- Threat **active** only when IEM HRRR simulated reflectivity appears inside **`WEATHER_THREAT_RANGE_MILES`** (default **5**) of campus during that window. NWS text/PoP classify rain vs thunder and supply PoP/temps, but cannot raise an alert alone (if HRRR check fails, falls back to NWS-only evaluation)
+- NWS kinds: forecast text matches rain/thunder keywords **or** PoP ≥ `WEATHER_POP_THRESHOLD` (50)
+- Same window: report **precipitation chance** (`pop_min`–`pop_max` %) and predicted **temp high/low** (°F) from NWS hourly periods
 - Same `HTTP_HEADERS` User-Agent required by NWS
 - Corps heat-index flag (best-effort): fetch `https://corpswx.dsaapps.tamu.edu/` HTML; parse heat index, flag name (e.g. Black Flag), last-updated text, and flag image URL. Included on weather alert embeds and `/weather show` with work/rest safety rules (does not trigger alerts by itself)
 - Flag safety rules (work/rest minutes): No Flag 83–86.9 (E unlimited / M unlimited / H 40/20); Green 87–89.9 (E unlimited / M 50/10 / H 30/30); Yellow 90–92.9 (E unlimited / M 40/20 / H 20/40); Red 93–94.9 (E unlimited / M 30/30 / H 10/50); Black 95+ (E 50/20 / M 20/40 / H 0/0)
-- `/weather show` map: animated OSM + RainViewer radar GIF (~2 hours at 5-minute steps, CT timestamps on each frame), RainViewer free-tier max zoom 7 (higher zooms are watermarked), cropped to `WEATHER_MAP_RANGE_MILES` (30) around campus (Pillow); no API key. Free RainViewer provides past frames (nowcast included when present); mid-frames are blended when native spacing is 10 minutes
+- `/weather show` map: animated OSM + **Iowa State IEM NCEP HRRR** simulated reflectivity GIF for the **next ~2 hours** (native 15-minute forecast steps, blended to 5-minute GIF frames, CT timestamps; +1 hold frame at start and +2 at end), cropped to `WEATHER_MAP_RANGE_MILES` (15) around campus (Pillow); no API key. Uses free IEM HRRR REFD rasters (`data/gis/images/4326/hrrr/refd_####.png`) starting at the forecast minute valid “now”. Automatic weather alerts attach the same GIF
+
+### Data source (bus / Aggie Spirit)
+
+- Live tracker: `https://aggiespirit.ts.tamu.edu/` (Ride Systems MyRide; **no official public API**)
+- Auth (anonymous CSRF, not login/SSO): `GET /RouteMap` → cookie `.MyRide.RequestVerificationToken` + base64-decoded third arg of `RouteMap.init(...)` as `RequestVerificationToken` header; same `HTTP_HEADERS` User-Agent
+- Routes/directions: `POST /RouteMap/GetBaseData/`
+- Stops for a route direction: `POST /RouteMap/GetPatternPaths/` (`routeKeys[]`)
+- Next ETAs: `POST /RouteMap/GetNextDepartTimes/` (`routeDirectionKeys[i][routeKey|directionKey]` + `stopCode`); take first 3 `nextDeparts` (prefer `estimatedDepartTimeUtc`)
+- Live vehicles: `POST /RouteMap/GetVehicles/` (`routeKeys[]`); read `vehiclesByDirections[*].vehicles` with `location.latitude` / `longitude` / `heading` (skip `isGhost`)
+- Route list cache: `data/bus_routes.json` = `{ "week_key": "YYYY-MM-DD", "retrieved_at": "<ISO-8601 UTC>", "routes": [ { "key", "short_name", "name", "directions": [ { "key", "name", "destination" }, ... ] }, ... ] }`. `week_key` is the Monday date for the week that starts at **Monday 07:00 AM CT** (`POLLING_DAY_START_HOUR`). The bus poll clears a stale cache when the week rolls; the next `/bus subscribe` / `/bus eta` / `/bus map` live-fetches `GetBaseData` and writes the cache. Later uses in the same week reuse the cache. `/bus_forced` clears routes/stops/maps and re-fetches the route list immediately
+- Stop/path cache: `data/bus_patterns.json` = `{ "week_key", "routes": { "<routeKey>": { "retrieved_at", "directions": { "<directionKey>": { "stops": [ { "code", "name", "lat", "lon" } ], "path": [ [lat, lon], ... ] } } } } } }`. First time a user opens stops for a route that week, live-fetch `GetPatternPaths` and cache all directions; later opens (and direction switches) reuse the cache. Route-map PNGs are rendered from that geometry (OSM basemap + polyline + stop dots) and stored under `data/bus_maps/<week_key>/` with a sibling `.meta.json` projection; attached on the stop-selection step of `/bus subscribe` / `/bus eta`. `/bus map` reuses that PNG (or draws it) and overlays live vehicle markers. ETAs remain live-fetched
+- Subscriptions are **global per user** in `data/bus_subscriptions.json`: `{ "subscriptions": [ { "id", "user_id", "route_key", "route_short_name", "route_name", "direction_key", "direction_name", "destination", "stop_code", "stop_name", "hour", "minute", "days", "last_fire" }, ... ] }`
+- Cap: `BUS_MAX_SUBSCRIPTIONS_PER_USER` (default **10**). Closed DMs remove **all** of that user’s bus subscriptions
 
 ### Multi-guild model
 
 - UOD is **global** (one API source). `last_known_uod` in `data/global.json` is `{ "src": "<image url>", "title": "<name>", "retrieved_at": "<ISO-8601 UTC>" }` (legacy string URL still accepted when reading; `retrieved_at` optional on old entries).
+- Operational day starts at **7:00 AM CT** (`POLLING_DAY_START_HOUR`). `first_uod_of_day` in `data/global.json` is `{ "src", "title", "day_key": "YYYY-MM-DD", "retrieved_at" }` — the first successful UOD fetch after 7 AM for that day. Times before 7 AM belong to the previous `day_key`.
 - Corps calendar months are **global**. `data/calendar.json` holds `months` mapping `"YYYY-MM"` → `{ "retrieved_at": "<ISO-8601 UTC>", "events": [ { "id", "title", "url", "all_day", "start_date", "end_date" }, ... ] }` with a 4-day TTL (`CALENDAR_CACHE_DAYS`). Legacy `calendar_months` inside `global.json` is migrated into this file on first access.
-- Weather threat is **global** (one campus). `last_weather_threat` in `data/global.json` is `{ "active": bool, "kinds": ["rain"|"thunder"], "summary": str, "retrieved_at": "<ISO-8601 UTC>", "notified_guild_ids": [guild_id, ...] }`. `notified_guild_ids` tracks which guilds already got an automatic alert for the current threat episode (cleared on clear or new onset).
+- Weather threat is **global** (one campus). `last_weather_threat` in `data/global.json` is `{ "active": bool, "kinds": ["rain"|"thunder"], "summary": str, "retrieved_at": "<ISO-8601 UTC>", "notified_guild_ids": [guild_id, ...], "notified_user_ids": [user_id, ...] }`. `notified_guild_ids` / `notified_user_ids` track which guilds and DM subscribers already got an automatic alert for the current threat episode (cleared on clear or new onset).
+- DM subscriptions are **global per user** (not per guild). `data/subscribers.json` is `{ "uod": [user_id, ...], "weather": [user_id, ...] }`. `/uod subscribe` / `/weather subscribe` update this file; interacting on multiple servers uses the same lists. Bus ETA schedules live separately in `data/bus_subscriptions.json` (multiple per user).
 - Legacy `data/config.json` (all guilds in one file) is migrated on first access into `global.json` + `guilds/<id>.json`, then renamed to `config.json.bak`.
-- Alert **channels are per guild** (`data/guilds/<guild_id>.json`):
+- Alert **channels are per guild** (`data/guilds/<guild_id>.json`). Leading meta fields (written first in the JSON):
+  - `guild_name`: Discord server name; set/refreshed on `on_guild_join` and each `on_ready` (bot restart)
+  - `setup_completed`: bool (default `false`; missing key treated as `true` only when `channel_id` is already set — grandfathered configs). Set to `true` when an admin finishes the `/setup` wizard (**Finish**). Until then, slash commands other than `/setup` reply asking to run setup first; automatic UOD/weather posts are skipped
+  - `interactions_enabled`: bool (default `true`). Developer kill-switch in the guild JSON: when `false`, the bot does not run slash commands/components for that server and skips automatic posts until set back to `true`
   - `channel_id`: default auto-message channel
   - `uod_channel_id`: optional UOD override (`null` → use `channel_id`)
   - `weather_channel_id`: optional weather override (`null` → use `channel_id`)
   - Resolved UOD channel = override or default; resolved weather channel = override or default
 - `bot_admin_ids`: list of Discord user IDs who may configure the bot without Manage Server (default `[]`). Only Manage Server may edit this list in `/setup`
 - Per-guild schedule fields (defaults applied when missing):
-  - `daily_days`: list of weekdays `0=Mon … 6=Sun` allowed for auto posts (default `[0,1,2,3,4]` Mon–Fri)
-  - `auto_schedules`: list of `{ "weekday", "hour", "minute" }` in **America/Chicago** (Central Time)
-  - `last_auto_fire`: last fired CT minute key (`YYYY-MM-DDTHH:MM`) to avoid duplicate posts
-  - `sleeptime_periods`: list of quiet windows `{ "start_hour", "start_minute", "end_hour", "end_minute", "days" }` in Central Time (default `[]`). Window is `[start, end)`; overnight when start ≥ end. `days` defaults to all weekdays when missing/empty. Skips **all automatic** posts for that guild: scheduled auto UOD, UOD change broadcasts, and weather threat alerts. Does **not** block user-called messages (`/uod show`, `/uod announce`, `/weather show`, `/calendar`, `/uod_forced`, etc.).
+  - `daily_days`: list of weekdays `0=Mon … 6=Sun` allowed for **automatic UOD change alerts** (default `[0,1,2,3,4]` Mon–Fri). Does **not** gate scheduled `/uod auto` posts or personal DMs
+  - `auto_schedules`: list of `{ "weekday", "hour", "minute" }` in **America/Chicago** (Central Time) for scheduled UOD posts; fires independently of `daily_days`
+  - `last_auto_fire`: last fired UOD auto CT minute key (`YYYY-MM-DDTHH:MM`) to avoid duplicate posts
+  - `weather_daily_days`: list of weekdays `0=Mon … 6=Sun` allowed for **automatic weather threat alerts** (default `[0,1,2,3,4]` Mon–Fri). Does **not** gate scheduled `/weather auto` posts or personal DMs
+  - `weather_auto_schedules`: list of `{ "weekday", "hour", "minute" }` in **America/Chicago** for scheduled weather posts; fires independently of `weather_daily_days`
+  - `last_weather_auto_fire`: last fired weather auto CT minute key (`YYYY-MM-DDTHH:MM`)
+  - `sleeptime_periods`: list of quiet windows `{ "start_hour", "start_minute", "end_hour", "end_minute", "days" }` in Central Time (default `[]`). Window is `[start, end)`; overnight when start ≥ end. `days` defaults to all weekdays when missing/empty. Skips **all automatic** posts for that guild: scheduled auto UOD, UOD change broadcasts, scheduled auto weather, and weather threat alerts. Does **not** block user-called messages (`/uod show`, `/uod announce`, `/weather show`, `/calendar`, `/uod_forced`, etc.) or **personal DM subscriptions**.
 - Per-guild alert toggles (defaults applied when missing):
   - `uod_change_enabled`: bool (default `true`; `/uod change` or `/setup` UOD step)
   - `weather_enabled`: bool (default `false`; must `/weather change` or `/setup` Weather step)
-- On UOD image URL change, post the same embed to **every** guild with `uod_change_enabled` and a resolvable UOD channel (`broadcast_uod` with `respect_sleeptime=True`); guilds in sleeptime are skipped.
-- On weather threat **onset** (clear → active), fan-out to weather-enabled guilds (`broadcast_weather` with `respect_sleeptime=True`). Guilds in sleeptime are skipped and can be catch-up notified on later polls while the threat stays active. No re-alert for guilds already in `notified_guild_ids`; clear then re-onset can alert again.
+- On UOD image URL change, post the same embed to **every** guild with `setup_completed`, `interactions_enabled`, `uod_change_enabled`, a resolvable UOD channel, and current CT weekday in `daily_days` (`broadcast_uod` with `respect_sleeptime=True`); guilds in sleeptime or outside `daily_days` are skipped for that change. Also DM users in `subscribers.json` → `uod` **only when** the new `src` differs from `first_uod_of_day` for the current operational day (7 AM CT baseline; guild sleeptime and `daily_days` do not apply; closed DMs auto-unsubscribe). The 7 AM first poll seeds the baseline and does not DM subscribers for that seed.
+- On weather threat **onset** (clear → active), fan-out to weather-enabled guilds that are set up and interactions-enabled and whose CT weekday is in `weather_daily_days` (`broadcast_weather` with `respect_sleeptime=True`). Guilds in sleeptime or outside `weather_daily_days` are skipped and can be catch-up notified on later polls while the threat stays active. No re-alert for guilds already in `notified_guild_ids`; clear then re-onset can alert again. Also DM users in `subscribers.json` → `weather` once per episode (`notified_user_ids`; closed DMs auto-unsubscribe; ignores guild daily days).
 - Removing the bot from a guild deletes that guild’s config and guild calendar overlay (`on_guild_remove`).
 
 ### Slash commands
 
 | Command | Who | Behavior |
 |---------|-----|----------|
-| `/setup` | Manage Server or Bot Admin | Ephemeral step-by-step wizard: **Bot Admins** (Manage Server only to edit) → **Channel** (default auto channel; required before Next) → **UOD** (optional override + change-alert toggle) → **Weather** (optional override + weather-alert toggle) → **Sleeptime** (quiet hours; optional) |
+| `/setup` | Manage Server or Bot Admin | Ephemeral step-by-step wizard: **Bot Admins** (Manage Server only to edit) → **Channel** (default auto channel; required before Next) → **UOD** (optional override + change-alert toggle) → **Weather** (optional override + weather-alert toggle) → **Sleeptime** (quiet hours; optional). **Finish** marks `setup_completed`. Allowed even when setup is not yet complete; other commands are blocked until then |
 | `/uod channel channel:` | Manage Server or Bot Admin | Sets default channel if unset, otherwise sets UOD override |
 | `/uod change enabled:` | Manage Server or Bot Admin | Turn UOD change alerts on (`true`) or off (`false`). Enabling needs a resolvable UOD channel. Does not affect scheduled auto posts or manual commands |
-| `/uod daily` | Manage Server or Bot Admin | Ephemeral panel with 7 day toggle buttons (default Mon–Fri on). Selected days may receive scheduled auto UOD posts |
-| `/uod auto` | Manage Server or Bot Admin | Ephemeral panel to add/remove day+time schedules (Central Time); lists existing schedules. Adding a schedule also enables that day in `daily_days` |
-| `/sleeptime` | Manage Server or Bot Admin | Ephemeral panel to add/remove quiet-hour windows (Central Time, hour precision, optional weekdays; overnight allowed). During sleeptime, **automatic** UOD (scheduled + change) and weather alerts are skipped; user-called commands are not |
-| `/help` | Anyone | Ephemeral tabbed command list (General / UOD / Weather / Admin / Debug buttons) |
+| `/uod daily` | Manage Server or Bot Admin | Ephemeral panel with 7 day toggle buttons (default Mon–Fri on). Selected days may receive **automatic UOD change alerts**. Does not affect `/uod auto` schedules or personal DMs |
+| `/uod auto` | Manage Server or Bot Admin | Ephemeral panel to add/remove day+time schedules (Central Time); lists existing schedules. Scheduled posts fire on those times regardless of `/uod daily` |
+| `/sleeptime` | Manage Server or Bot Admin | Ephemeral panel to add/remove quiet-hour windows (Central Time, hour precision, optional weekdays; overnight allowed). During sleeptime, **automatic** UOD (scheduled + change) and weather (scheduled + threat) alerts are skipped; user-called commands are not |
+| `/help` | Anyone | Ephemeral tabbed command list (General / UOD / Weather / Bus / Calendar / Admin / Debug buttons) |
 | `/ping` | Anyone | Ephemeral latency check (WebSocket + round-trip) |
+| `/link` | Anyone | Ephemeral Corps links: [cadets.tamu.edu](https://cadets.tamu.edu/) and [corpsapps.tamu.edu](https://corpsapps.tamu.edu/) |
+| `/uptime` | Anyone | Ephemeral how long the bot process has been online (duration + start time) |
 | `/calendar` | Anyone | Ephemeral Corps events calendar. Month overview with buttons for event days only; click a day for details; Previous/Next month; Close. Serves cached month data from `calendar.json` when younger than 4 days; otherwise live-fetches Tribe and updates cache. Central Time months; browseable Jan 2025–Dec 2028 |
 | `/calendar_forced` | Manage Server or Bot Admin | Marks all cached calendar months stale (`retrieved_at` far in the past). Does not fetch immediately; the next `/calendar` (or month navigation) for those months re-fetches from Tribe and updates `calendar.json` |
 | `/calendar_admin` | Manage Server or Bot Admin | Ephemeral panel to add / edit / remove events for **this server only** (month navigator; select event; Add/Edit modals; Remove hides Corps events or deletes custom ones). Stored in `data/guild_calendars/<guild_id>.json` |
 | `/uod show` | Anyone | Shows the **stored** UOD embed privately to the requester (ephemeral). Does **not** hit WordPress |
 | `/uod announce` | Anyone | Posts the **stored** UOD embed to the current channel. Does **not** hit WordPress |
-| `/uod_forced` | Manage Server or Bot Admin | Fetches live WP data, updates stored `{src, title, retrieved_at}`. If image URL changed, fan-out alerts to guilds with change alerts enabled; always replies with the result |
+| `/uod subscribe enabled:` | Anyone | Opt in (`true`) or out (`false`) of **global** UOD DMs when the uniform differs from the **first UOD of the day** (day starts 7:00 AM CT). `enabled` is required. Stored in `data/subscribers.json`; enabling probes DMs first |
+| `/uod_forced` | Manage Server or Bot Admin | Fetches live WP data, updates stored `{src, title, retrieved_at}`. If image URL changed, fan-out alerts to guilds with change alerts enabled **and** UOD DM subscribers; always replies with the result. Optional `channel:` posts this server's change alert to that text channel instead of its UOD/default channel (other guilds and DMs still fan out) |
 | `/weather change enabled:` | Manage Server or Bot Admin | Turn weather alerts on (`true`) or off (`false`). Enabling needs a resolvable default or weather channel |
 | `/weather channel channel:` | Manage Server or Bot Admin | Set weather channel override (same permission checks as UOD) |
-| `/weather show` | Anyone | Ephemeral: live NWS 2-hour outlook (rain/thunder + temp high/low), Corps flag + safety rules, and a campus-centered rain/storm radar **GIF** (~2 hours, 5-minute steps, CT timestamps) cropped to **30 miles** (OSM + RainViewer) |
+| `/weather daily` | Manage Server or Bot Admin | Ephemeral panel with 7 day toggle buttons (default Mon–Fri on). Selected days may receive **automatic weather threat alerts**. Does not affect `/weather auto` schedules or personal DMs |
+| `/weather auto` | Manage Server or Bot Admin | Ephemeral panel to add/remove day+time weather schedules (Central Time); lists existing schedules. Scheduled posts fire on those times regardless of `/weather daily` |
+| `/weather show` | Anyone | Ephemeral: live NWS 2-hour outlook (rain/thunder + temp high/low), Corps flag + safety rules, and a campus-centered **IEM HRRR** forecast reflectivity **GIF** for the **next ~2 hours** (5-minute steps, CT timestamps) cropped to **15 miles** (OSM basemap) |
+| `/weather subscribe enabled:` | Anyone | Opt in (`true`) or out (`false`) of **global** rain/thunder alert DMs. `enabled` is required. Same `subscribers.json` file as UOD; enabling probes DMs first |
+| `/bus eta` | Anyone | Ephemeral wizard: route → stop (+ change direction). Shows the next 3 live ETAs for that stop (Refresh available) |
+| `/bus map` | Anyone | Ephemeral wizard: route → live map (+ change direction / Refresh). Reuses the cached route-map PNG when present and overlays live vehicles (white circle, blue outline bus markers) from `GetVehicles` |
+| `/bus subscribe` | Anyone | Ephemeral wizard: route → stop (+ change direction) → weekdays + CT time. Saves a global Aggie Spirit ETA DM schedule (`bus_subscriptions.json`); probes DMs first; multiple allowed up to `BUS_MAX_SUBSCRIPTIONS_PER_USER` |
+| `/bus unsubscribe` | Anyone | Ephemeral panel listing the user’s bus subscriptions; remove one at a time |
+| `/bus_forced` | Manage Server or Bot Admin | Clears Aggie Spirit route/stop/map caches and live-fetches the route list into `bus_routes.json`. Stop/path and map PNG caches refill on the next `/bus` use for each route |
+| `/weather_alert` | Manage Server or Bot Admin | Posts a campus weather alert to **this server's** weather/default channel in the same format as automatic rain/thunder alerts (embed + radar GIF attached outside the embed). Uses a live fetch; does not require an active threat. Does not fan out to other guilds or DM subscribers. Optional `channel:` posts to that text channel instead |
 
-On `on_guild_join`, bot tries to post a short “run `/setup`” tip in the system channel (or first writable text channel).
+On `on_guild_join`, bot creates/refreshes the guild JSON (`guild_name`, defaults), syncs commands, and posts a short “run `/setup`” tip in the system channel (or first writable text channel). On `on_ready`, every joined guild’s `guild_name` is refreshed.
 
-Commands are synced **per guild only** on `on_ready` / `on_guild_join` via `tree.copy_global_to(guild=…)` then `tree.sync(guild=…)`. Global commands are cleared on startup so Discord does not show each command twice.
+Commands are synced **per guild only** on `on_ready` / `on_guild_join` via `tree.copy_global_to(guild=…)` then `tree.sync(guild=…)`. Global commands are cleared on startup so Discord does not show each command twice. A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup`).
 
 ### Poll loop
 
 - `discord.ext.tasks` every `CHECK_INTERVAL_MINUTES` (default 30)
-- First successful fetch only seeds `last_known_uod` (no messages)
-- Later: if `src` differs from stored URL → update storage → fan-out embeds (`respect_sleeptime=True`; sleeptime guilds skipped)
+- Operational day starts at **7:00 AM CT**. Overnight (before 7 AM) the loop sleeps until 7:00 so the **first poll of the day** runs at that boundary; later polls continue on the interval
+- First successful fetch of the day seeds `first_uod_of_day` (no subscriber DMs for that baseline)
+- First successful fetch ever only seeds `last_known_uod` (no messages)
+- Later: if `src` differs from stored URL → update storage → fan-out embeds (`respect_sleeptime=True`; sleeptime guilds skipped) **and** DM UOD subscribers only if `src` ≠ `first_uod_of_day`
 - Every successful fetch refreshes `retrieved_at` (and title) even when `src` is unchanged
 - Compare on **image URL**, not title alone
 - `/uod show` and `/uod announce` must read storage only; `/uod_forced` is the manual live refresh path
@@ -130,17 +173,30 @@ Commands are synced **per guild only** on `on_ready` / `on_guild_join` via `tree
 ### Scheduled auto posts
 
 - Loop every `AUTO_CHECK_SECONDS` (default 30) using **Central Time** (`America/Chicago`; requires `tzdata` on Windows)
-- A guild fires when current CT weekday+time matches an `auto_schedules` entry **and** that weekday is in `daily_days` **and** the guild is not inside a `sleeptime_periods` window
-- Matching schedules that fall in sleeptime are skipped and still consume `last_auto_fire` for that minute (no mid-minute retry)
-- Before posting: live-fetch WP UOD → update `last_known_uod` → post embed to that guild’s alert channel only
-- Dedup with per-guild `last_auto_fire` minute key
+- **UOD:** a guild fires when current CT weekday+time matches an `auto_schedules` entry **and** the guild is not inside a `sleeptime_periods` window **and** `setup_completed` / `interactions_enabled` are true. **`daily_days` is ignored** (that field only gates change alerts)
+- Matching UOD schedules that fall in sleeptime are skipped and still consume `last_auto_fire` for that minute (no mid-minute retry)
+- Before posting UOD: live-fetch WP UOD → update `last_known_uod` → post embed to that guild’s alert channel only (**does not** DM subscribers; DMs are for change alerts only). After 7 AM CT, may seed `first_uod_of_day` if missing
+- Dedup UOD with per-guild `last_auto_fire` minute key
+- **Weather:** same loop timing; a guild fires when current CT weekday+time matches a `weather_auto_schedules` entry **and** not in sleeptime **and** setup/interactions allow automation (does **not** require `weather_enabled`; **`weather_daily_days` is ignored**)
+- Matching weather schedules in sleeptime consume `last_weather_auto_fire` for that minute
+- Before posting weather: live-fetch NWS/campus outlook (+ radar GIF when available) → post to that guild’s weather/default channel only (**does not** DM subscribers; DMs are for threat alerts only)
+- Dedup weather with per-guild `last_weather_auto_fire` minute key
 
 ### Weather poll loop
 
 - Loop every `WEATHER_CHECK_MINUTES` (default 10)
+- Same 7:00 AM CT gate as UOD: overnight sleeps until 7:00 so the first weather poll of the day is at that boundary
 - Live-fetch NWS hourly → evaluate next-2-hour window → update `last_weather_threat`
-- Rising-edge + sleeptime catch-up: broadcast with `respect_sleeptime=True` on onset and while active so guilds leaving quiet hours still get one alert; skip guilds already in `notified_guild_ids`
-- While threat remains active, refresh stored summary; do not re-post to already-notified guilds
+- Rising-edge + sleeptime/daily catch-up: broadcast with `respect_sleeptime=True` on onset and while active so guilds leaving quiet hours or entering an allowed `weather_daily_days` weekday still get one alert; skip guilds already in `notified_guild_ids`. DM weather subscribers once per episode (`notified_user_ids`)
+- While threat remains active, refresh stored summary; do not re-post to already-notified guilds or re-DM already-notified users
+
+### Bus schedule poll loop
+
+- Loop every `BUS_CHECK_SECONDS` (default **60** / 1 minute); **no** 7:00 AM CT overnight gate (users may want early buses)
+- Each tick: if `bus_routes.json` / `bus_patterns.json` `week_key` is older than the current Monday-07:00 CT week, clear route + stop caches and drop other weeks’ map PNGs under `data/bus_maps/` (lazy refill on next `/bus subscribe` / first stop view for a route)
+- For each subscription whose CT weekday is in `days` and whose hour:minute matches now, and whose `last_fire` is not this minute key: fetch next 3 ETAs → DM embed → set `last_fire`
+- Matching minutes still consume `last_fire` if the fetch fails (no mid-minute retry spam)
+- Guild sleeptime / daily days do **not** apply (personal DMs only)
 
 ### Embed contract (UOD)
 
@@ -152,19 +208,28 @@ Commands are synced **per guild only** on `on_ready` / `on_guild_join` via `tree
 
 ### Embed contract (weather)
 
-- Title: `Weather Alert — Texas A&M Campus`
-- Description: threat kinds + NWS short summary + ~2-hour campus window + predicted temp high/low + current Corps heat-index flag and work/rest safety rules (when available)
+- Title (alert): `Weather Alert — Texas A&M · Next 2 Hours` (window from `WEATHER_LOOKAHEAD_MINUTES`)
+- Title (show): `Weather near Texas A&M · Next 2 Hours`
+- Description: **Forecast for the next 2 hours** header + summary/threat + precipitation chance + **Temperature:** low°F - high°F + current Corps heat-index flag and work/rest safety rules (when available)
+- File: IEM HRRR campus radar GIF (`radar.gif`) attached beside the embed (not `set_image`, same as `/weather show`) on automatic alerts and `/weather_alert`
 - Color: Aggie maroon `0x500000`
-- Footer + timestamp: `Retrieved` from fetch time (notes RainViewer / Corps WX as applicable)
+- Footer + timestamp: `Retrieved` from fetch time (notes IEM HRRR / Corps WX as applicable)
+
+### Embed contract (bus)
+
+- Title: `Aggie Spirit bus status`
+- Description: route + direction/destination + stop + numbered next 3 ETAs (CT clock + minutes until / due; est vs sched)
+- Color: Aggie maroon `0x500000`
+- Footer + timestamp: `Retrieved · Aggie Spirit`
 
 ### Embed contract (calendar)
 
 - Month title: `Corps Calendar — {Month} {Year}`
-- Description: text mini-calendar (code block) + bullet list of event days/titles (one line per event)
+- Description: text mini-calendar (ANSI code block; event days bold) + bullet list of event days/titles (one line per event)
 - Day title: `Events on {Mon DD, YYYY}` with linked event titles and all-day / time labels
 - Color: Aggie maroon `0x500000`
 - Footer + timestamp: `Retrieved` from cached/fetched `retrieved_at`
-- Interactive: event-day buttons (max 20) + Previous / Next / Back / Close; ephemeral; owner-gated
+- Interactive: event-day buttons (max 20 on rows 0–3; **More** cycles pages at 19+1 when needed) + Previous / Next / Back / Close always on bottom row; ephemeral; owner-gated
 
 ## Environment
 
@@ -188,10 +253,10 @@ python bot.py
 
 1. **Never read `.env`**: do not open, read, cat, print, diff, or otherwise inspect `.env` (or any file that may contain `DISCORD_TOKEN`). Use `.env.example` for the expected keys only. If the user must change secrets, tell them what to edit — never load the real values into context.
 2. **Keep multi-guild**: never hardcode a single channel ID; always go through `storage`.
-3. **Do not commit secrets**: `.env`, tokens, or real `data/global.json` / `data/guilds/*.json` contents.
-4. **Do not add login/SSO scraping** for cadets.tamu.edu; stick to the public WP JSON endpoints (UOD page + Tribe events).
-5. **Preserve User-Agent** on HTTP fetches to that host (UOD page + Tribe events), to `api.weather.gov`, and to `corpswx.dsaapps.tamu.edu`.
-6. **Permission model**: `/setup`, `/uod channel`, `/uod change`, `/uod daily`, `/uod auto`, `/sleeptime`, `/uod_forced`, `/calendar_forced`, `/calendar_admin`, `/weather change`, and `/weather channel` require **Manage Server or Bot Admin**; only Manage Server may edit the Bot Admins list in `/setup`. `/calendar`, `/help`, `/ping`, `/uod show`, `/uod announce`, and `/weather show` are usable by anyone. Bot needs Send Messages + Embed Links in the chosen channel.
+3. **Do not commit secrets**: `.env`, tokens, or real `data/global.json` / `data/guilds/*.json` / `data/bus_subscriptions.json` / `data/bus_routes.json` / `data/bus_patterns.json` / `data/bus_maps/` / `data/subscribers.json` contents.
+4. **Do not add login/SSO scraping** for cadets.tamu.edu; stick to the public WP JSON endpoints (UOD page + Tribe events). Aggie Spirit may use the public Ride Systems CSRF pair only (no account login).
+5. **Preserve User-Agent** on HTTP fetches to that host (UOD page + Tribe events), to `api.weather.gov`, to `corpswx.dsaapps.tamu.edu`, to Iowa State IEM (`mesonet.agron.iastate.edu`), and to Aggie Spirit (`aggiespirit.ts.tamu.edu`). OSM tiles (`tile.openstreetmap.org`) must use the identifying `OSM_TILE_HEADERS` UA (not the browser-like `HTTP_HEADERS` string — OSM blocks that with a 403 tile image).
+6. **Permission model**: `/setup`, `/uod channel`, `/uod change`, `/uod daily`, `/uod auto`, `/sleeptime`, `/uod_forced`, `/calendar_forced`, `/calendar_admin`, `/weather change`, `/weather channel`, `/weather daily`, `/weather auto`, `/weather_alert`, and `/bus_forced` require **Manage Server or Bot Admin**; only Manage Server may edit the Bot Admins list in `/setup`. `/calendar`, `/help`, `/ping`, `/link`, `/uptime`, `/uod show`, `/uod announce`, `/uod subscribe`, `/weather show`, `/weather subscribe`, `/bus eta`, `/bus map`, `/bus subscribe`, and `/bus unsubscribe` are usable by anyone. Bot needs Send Messages + Embed Links in the chosen channel.
 7. Prefer small, focused changes. Match existing logging style (`cadethelper` logger).
 8. If adding features (e.g. role pings), keep them guild-aware and document them here.
 9. Scheduled auto posts use **Central Time** (`America/Chicago`). Keep `tzdata` in requirements for Windows.

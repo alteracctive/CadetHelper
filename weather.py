@@ -19,9 +19,17 @@ from config import (
     CENTRAL_TZ,
     CORPS_WX_URL,
     HTTP_HEADERS,
+    IEM_HRRR_DIR,
+    IEM_HRRR_LATEST_META_URL,
+    IEM_HRRR_MAX_MINUTE,
+    IEM_HRRR_STEP_MINUTES,
+    IEM_HRRR_UL_X,
+    IEM_HRRR_UL_Y,
+    IEM_HRRR_X_RES,
+    IEM_HRRR_Y_RES,
     NWS_POINTS_URL,
+    OSM_TILE_HEADERS,
     OSM_TILE_URL,
-    RAINVIEWER_MAPS_URL,
     TAMU_LAT,
     TAMU_LON,
     WEATHER_LOOKAHEAD_MINUTES,
@@ -29,14 +37,21 @@ from config import (
     WEATHER_MAP_GIF_FRAME_MS,
     WEATHER_MAP_GIF_INTERVAL_MINUTES,
     WEATHER_MAP_OUTPUT_SIZE,
-    WEATHER_MAP_RADAR_ZOOM,
     WEATHER_MAP_RANGE_MILES,
     WEATHER_POP_THRESHOLD,
+    WEATHER_THREAT_RANGE_MILES,
     log,
 )
 from embeds import widen_embed
 
 _forecast_hourly_url: str | None = None
+
+# Discord embed color as RGB; also used for the GIF progress bar fill.
+_AGGIE_MAROON_RGB = (
+    (AGGIE_MAROON >> 16) & 0xFF,
+    (AGGIE_MAROON >> 8) & 0xFF,
+    AGGIE_MAROON & 0xFF,
+)
 
 _RAIN_KEYWORDS = ("rain", "shower", "drizzle")
 _THUNDER_KEYWORDS = ("thunder", "t-storm", "tstm")
@@ -75,10 +90,7 @@ FLAG_SAFETY_RULES: dict[str, dict[str, str]] = {
     },
 }
 
-_TILE_HEADERS = {
-    "User-Agent": HTTP_HEADERS["User-Agent"],
-    "Accept": "image/png,image/*;q=0.8,*/*;q=0.5",
-}
+_TILE_HEADERS = OSM_TILE_HEADERS
 
 
 def _parse_iso(value: str) -> datetime | None:
@@ -109,6 +121,16 @@ def _overlaps_window(
     return start < window_end and end > window_start
 
 
+def _period_pop(period: dict[str, Any]) -> int | None:
+    pop = period.get("probabilityOfPrecipitation")
+    if not isinstance(pop, dict) or pop.get("value") is None:
+        return None
+    try:
+        return int(pop["value"])
+    except (TypeError, ValueError):
+        return None
+
+
 def _classify_period(period: dict[str, Any]) -> set[str]:
     kinds: set[str] = set()
     text = " ".join(
@@ -122,13 +144,7 @@ def _classify_period(period: dict[str, Any]) -> set[str]:
     elif any(kw in text for kw in _RAIN_KEYWORDS):
         kinds.add("rain")
 
-    pop = period.get("probabilityOfPrecipitation")
-    pop_value: int | None = None
-    if isinstance(pop, dict) and pop.get("value") is not None:
-        try:
-            pop_value = int(pop["value"])
-        except (TypeError, ValueError):
-            pop_value = None
+    pop_value = _period_pop(period)
     if pop_value is not None and pop_value >= WEATHER_POP_THRESHOLD:
         kinds.add("rain")
 
@@ -176,12 +192,17 @@ async def _fetch_hourly_periods(session: aiohttp.ClientSession) -> list[dict[str
 
 
 def evaluate_threat(
-    periods: list[dict[str, Any]], *, now: datetime | None = None
+    periods: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    local_precip: bool | None = None,
 ) -> dict[str, Any]:
-    """Evaluate rain/thunder threat and temp range in the next N hours.
+    """Evaluate rain/thunder threat and temp/PoP range in the next N hours.
 
-    Returns ``{active, kinds, summary, retrieved_at, temp_high, temp_low}``.
-    Temperatures are Fahrenheit when present on NWS hourly periods.
+    Returns ``{active, kinds, summary, retrieved_at, temp_high, temp_low,
+    pop_max, pop_min}``. Temperatures are Fahrenheit when present on NWS hourly
+    periods. When ``local_precip`` is provided (IEM HRRR within threat radius),
+    ``active`` requires local reflectivity — NWS alone cannot raise an alert.
     """
     now = now or datetime.now(timezone.utc)
     window_start = now
@@ -193,6 +214,7 @@ def evaluate_threat(
     matched_kinds: set[str] = set()
     summaries: list[str] = []
     temps: list[int] = []
+    pops: list[int] = []
 
     for period in periods:
         start_raw = period.get("startTime")
@@ -209,6 +231,10 @@ def evaluate_threat(
         if isinstance(temp, (int, float)):
             temps.append(int(temp))
 
+        pop_value = _period_pop(period)
+        if pop_value is not None:
+            pops.append(pop_value)
+
         kinds = _classify_period(period)
         if not kinds:
             continue
@@ -217,19 +243,44 @@ def evaluate_threat(
         if short and short not in summaries:
             summaries.append(short)
 
-    kinds_list = sorted(matched_kinds)
-    summary = "; ".join(summaries) if summaries else (
-        "Precipitation likely"
-        if kinds_list
-        else f"No rain or thunder expected in the next {window_label}"
-    )
+    if local_precip is True:
+        # Local HRRR reflectivity inside the threat radius — require for alerts.
+        if matched_kinds:
+            kinds_list = sorted(matched_kinds)
+        else:
+            kinds_list = ["rain"]
+        active = True
+        summary = "; ".join(summaries) if summaries else (
+            f"Precipitation indicated within {WEATHER_THREAT_RANGE_MILES:g} miles "
+            f"of campus (HRRR)"
+        )
+    elif local_precip is False:
+        kinds_list = []
+        active = False
+        summary = (
+            f"No precipitation indicated within {WEATHER_THREAT_RANGE_MILES:g} miles "
+            f"of campus in the next {window_label}"
+        )
+    else:
+        # Legacy / tests: NWS-only evaluation.
+        kinds_list = sorted(matched_kinds)
+        active = bool(kinds_list)
+        summary = "; ".join(summaries) if summaries else (
+            "Precipitation likely"
+            if kinds_list
+            else f"No rain or thunder expected in the next {window_label}"
+        )
+
     return {
-        "active": bool(kinds_list),
+        "active": active,
         "kinds": kinds_list,
         "summary": summary,
         "retrieved_at": retrieved_at,
         "temp_high": max(temps) if temps else None,
         "temp_low": min(temps) if temps else None,
+        "pop_max": max(pops) if pops else None,
+        "pop_min": min(pops) if pops else None,
+        "threat_range_miles": WEATHER_THREAT_RANGE_MILES,
     }
 
 
@@ -319,18 +370,27 @@ async def fetch_corps_flag(
 
 
 def _format_temp_line(
-    temp_high: int | None, temp_low: int | None, *, hours: int | None = None
+    temp_high: int | None, temp_low: int | None
 ) -> str | None:
     if temp_high is None and temp_low is None:
         return None
-    span = hours if hours is not None else WEATHER_LOOKAHEAD_MINUTES // 60
-    label = f"Next {span} hour" if span == 1 else f"Next {span} hours"
     if temp_high is not None and temp_low is not None:
         if temp_high == temp_low:
-            return f"**{label}:** {temp_high}°F"
-        return f"**{label}:** high {temp_high}°F · low {temp_low}°F"
+            return f"**Temperature:** {temp_low}°F"
+        return f"**Temperature:** {temp_low}°F - {temp_high}°F"
     value = temp_high if temp_high is not None else temp_low
-    return f"**{label}:** {value}°F"
+    return f"**Temperature:** {value}°F"
+
+
+def _format_pop_line(
+    pop_max: int | None,
+    pop_min: int | None = None,
+) -> str | None:
+    if pop_max is None:
+        return None
+    if pop_min is not None and pop_min != pop_max:
+        return f"**Precipitation chance:** {pop_min}-{pop_max}%"
+    return f"**Precipitation chance:** {pop_max}%"
 
 
 def _format_corps_flag_block(flag: dict[str, Any] | None) -> str | None:
@@ -366,9 +426,11 @@ def _format_corps_flag_block(flag: dict[str, Any] | None) -> str | None:
 
 
 async def fetch_weather_threat() -> dict[str, Any]:
-    """Live-fetch NWS hourly forecast and evaluate the next-2-hour threat window.
+    """Live-fetch NWS hourly + local HRRR and evaluate the next-2-hour threat.
 
-    Also best-effort fetches Corps heat-index flag status (``flag`` key; may be None).
+    Alerts require IEM HRRR simulated reflectivity inside
+    ``WEATHER_THREAT_RANGE_MILES`` of campus. Also best-effort fetches Corps
+    heat-index flag status (``flag`` key; may be None).
     """
     async with aiohttp.ClientSession(headers=HTTP_HEADERS) as session:
         periods = await _fetch_hourly_periods(session)
@@ -377,8 +439,14 @@ async def fetch_weather_threat() -> dict[str, Any]:
         except Exception:
             log.exception("Failed to fetch Corps flag status")
             flag = None
-    result = evaluate_threat(periods)
+        try:
+            local_precip = await _campus_hrrr_has_precip(session)
+        except Exception:
+            log.exception("Failed to check local HRRR precip; falling back to NWS-only")
+            local_precip = None
+    result = evaluate_threat(periods, local_precip=local_precip)
     result["flag"] = flag
+    result["local_precip"] = local_precip
     return result
 
 
@@ -440,7 +508,11 @@ def _crop_stitched(
 
 
 async def _fetch_png(session: aiohttp.ClientSession, url: str) -> Image.Image:
-    async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+    async with session.get(
+        url,
+        headers=_TILE_HEADERS,
+        timeout=aiohttp.ClientTimeout(total=30),
+    ) as resp:
         resp.raise_for_status()
         data = await resp.read()
     return Image.open(BytesIO(data)).convert("RGBA")
@@ -471,73 +543,6 @@ async def _stitch_osm(
     return canvas
 
 
-async def _stitch_radar(
-    session: aiohttp.ClientSession,
-    *,
-    host: str,
-    path: str,
-    tx0: int,
-    ty0: int,
-    tx1: int,
-    ty1: int,
-    zoom: int,
-    tile_size: int = 256,
-) -> Image.Image:
-    cols = tx1 - tx0 + 1
-    rows = ty1 - ty0 + 1
-    canvas = Image.new("RGBA", (tile_size * cols, tile_size * rows), (0, 0, 0, 0))
-    coords = [(tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
-
-    async def _one(tx: int, ty: int) -> tuple[int, int, Image.Image | None]:
-        radar_url = f"{host}{path}/{tile_size}/{zoom}/{tx}/{ty}/2/1_1.png"
-        try:
-            tile = await _fetch_png(session, radar_url)
-        except Exception:
-            log.exception(
-                "Radar tile failed for %s/%s/%s; leaving transparent", zoom, tx, ty
-            )
-            return tx, ty, None
-        return tx, ty, tile
-
-    for tx, ty, tile in await asyncio.gather(*(_one(tx, ty) for tx, ty in coords)):
-        if tile is None:
-            continue
-        canvas.paste(tile, ((tx - tx0) * tile_size, (ty - ty0) * tile_size), tile)
-    return canvas
-
-
-def _rainviewer_frames(meta: dict[str, Any]) -> tuple[str, list[tuple[int, str]]]:
-    """Return ``(host, [(unix_time, path), ...])`` past then nowcast, deduped by time."""
-    host = str(meta.get("host") or "").rstrip("/")
-    if not host:
-        raise RuntimeError("RainViewer response missing host")
-
-    radar = meta.get("radar") if isinstance(meta.get("radar"), dict) else {}
-    frames: list[tuple[int, str]] = []
-    seen: set[int] = set()
-    for key in ("past", "nowcast"):
-        entries = radar.get(key)
-        if not isinstance(entries, list):
-            continue
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            try:
-                t = int(entry["time"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            path = str(entry.get("path") or "")
-            if not path or t in seen:
-                continue
-            seen.add(t)
-            frames.append((t, path))
-
-    if not frames:
-        raise RuntimeError("RainViewer response missing radar frames")
-    frames.sort(key=lambda item: item[0])
-    return host, frames
-
-
 def _expand_frames_to_interval(
     frames: list[tuple[int, Image.Image]],
     *,
@@ -562,6 +567,186 @@ def _expand_frames_to_interval(
             out.append((mid_t, mid))
         out.append((t1, img1))
     return out
+
+
+def _parse_world_file(text: str) -> tuple[float, float, float, float]:
+    """Return ``(ul_x, ul_y, x_res, y_res)`` from an ESRI world file body."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) < 6:
+        raise ValueError("world file needs 6 lines")
+    x_res = float(lines[0])
+    y_res = float(lines[3])
+    ul_x = float(lines[4])
+    ul_y = float(lines[5])
+    return ul_x, ul_y, x_res, y_res
+
+
+def _hrrr_palette_rgba(img: Image.Image) -> Image.Image:
+    """Convert indexed HRRR REFD PNG to RGBA with index 0 transparent."""
+    if img.mode != "P":
+        return img.convert("RGBA")
+    pal = img.getpalette() or []
+    rgba_pal: list[tuple[int, int, int, int]] = []
+    for i in range(256):
+        if i * 3 + 2 >= len(pal) or i == 0:
+            rgba_pal.append((0, 0, 0, 0))
+            continue
+        rgba_pal.append((pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2], 220))
+    src = img.load()
+    out = Image.new("RGBA", img.size)
+    dst = out.load()
+    assert src is not None and dst is not None
+    for y in range(img.height):
+        for x in range(img.width):
+            dst[x, y] = rgba_pal[int(src[x, y])]
+    return out
+
+
+def _crop_hrrr_latlon(
+    img: Image.Image,
+    *,
+    north: float,
+    south: float,
+    east: float,
+    west: float,
+    ul_x: float,
+    ul_y: float,
+    x_res: float,
+    y_res: float,
+) -> Image.Image:
+    """Crop a georeferenced HRRR raster to a lat/lon bbox."""
+    c0 = (west - ul_x) / x_res
+    c1 = (east - ul_x) / x_res
+    r0 = (north - ul_y) / y_res
+    r1 = (south - ul_y) / y_res
+    left = int(math.floor(min(c0, c1)))
+    right = int(math.ceil(max(c0, c1)))
+    top = int(math.floor(min(r0, r1)))
+    bottom = int(math.ceil(max(r0, r1)))
+    left = max(0, left)
+    top = max(0, top)
+    right = min(img.width, max(right, left + 1))
+    bottom = min(img.height, max(bottom, top + 1))
+    return img.crop((left, top, right, bottom))
+
+
+def _hrrr_forecast_minutes(
+    *,
+    init: datetime,
+    now: datetime,
+    lookahead_minutes: int,
+) -> list[int]:
+    """HRRR forecast minutes covering now … now+lookahead (15-min steps)."""
+    elapsed = (now - init).total_seconds() / 60.0
+    start = int(elapsed // IEM_HRRR_STEP_MINUTES) * IEM_HRRR_STEP_MINUTES
+    start = max(0, min(start, IEM_HRRR_MAX_MINUTE))
+    end = min(IEM_HRRR_MAX_MINUTE, start + max(lookahead_minutes, IEM_HRRR_STEP_MINUTES))
+    minutes = list(range(start, end + 1, IEM_HRRR_STEP_MINUTES))
+    if not minutes:
+        minutes = [start]
+    return minutes
+
+
+def _hrrr_crop_has_precip(crop: Image.Image) -> bool:
+    """True if an indexed HRRR crop has any non-zero reflectivity."""
+    if crop.mode == "P":
+        extrema = crop.getextrema()
+        if isinstance(extrema, tuple) and len(extrema) == 2:
+            return int(extrema[1]) > 0
+    rgba = crop.convert("RGBA")
+    # Sample for speed on larger crops.
+    step = max(1, min(rgba.width, rgba.height) // 64)
+    px = rgba.load()
+    assert px is not None
+    for y in range(0, rgba.height, step):
+        for x in range(0, rgba.width, step):
+            r, g, b, a = px[x, y]
+            if a > 10 and (r + g + b) > 0:
+                return True
+    return False
+
+
+async def _load_hrrr_georef(
+    session: aiohttp.ClientSession,
+) -> tuple[datetime, float, float, float, float]:
+    """Return ``(model_init, ul_x, ul_y, x_res, y_res)`` for the latest HRRR REFD."""
+    async with session.get(
+        IEM_HRRR_LATEST_META_URL, timeout=aiohttp.ClientTimeout(total=30)
+    ) as resp:
+        resp.raise_for_status()
+        meta = await resp.json(content_type=None)
+    init_raw = meta.get("model_init_utc") if isinstance(meta, dict) else None
+    init = _parse_iso(str(init_raw or ""))
+    if init is None:
+        raise RuntimeError("IEM HRRR metadata missing model_init_utc")
+
+    ul_x, ul_y, x_res, y_res = (
+        IEM_HRRR_UL_X,
+        IEM_HRRR_UL_Y,
+        IEM_HRRR_X_RES,
+        IEM_HRRR_Y_RES,
+    )
+    try:
+        async with session.get(
+            f"{IEM_HRRR_DIR}/refd_0000.wld",
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as wld_resp:
+            if wld_resp.status == 200:
+                ul_x, ul_y, x_res, y_res = _parse_world_file(await wld_resp.text())
+    except Exception:
+        log.exception("Failed to read IEM HRRR world file; using defaults")
+    return init, ul_x, ul_y, x_res, y_res
+
+
+async def _campus_hrrr_has_precip(
+    session: aiohttp.ClientSession,
+    *,
+    lat: float = TAMU_LAT,
+    lon: float = TAMU_LON,
+    range_miles: float = WEATHER_THREAT_RANGE_MILES,
+    lookahead_minutes: int = WEATHER_LOOKAHEAD_MINUTES,
+) -> bool:
+    """True if HRRR forecast reflectivity appears inside ``range_miles`` of campus."""
+    init, ul_x, ul_y, x_res, y_res = await _load_hrrr_georef(session)
+    now = datetime.now(timezone.utc)
+    forecast_mins = _hrrr_forecast_minutes(
+        init=init,
+        now=now,
+        lookahead_minutes=lookahead_minutes,
+    )
+    dlat, dlon = _miles_to_deg(lat, range_miles)
+    north, south = lat + dlat, lat - dlat
+    east, west = lon + dlon, lon - dlon
+
+    for fmin in forecast_mins:
+        url = f"{IEM_HRRR_DIR}/refd_{fmin:04d}.png"
+        try:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=60)) as resp:
+                resp.raise_for_status()
+                data = await resp.read()
+        except Exception:
+            log.exception("Failed HRRR precip check for refd_%04d", fmin)
+            continue
+        raster = Image.open(BytesIO(data))
+        crop = _crop_hrrr_latlon(
+            raster,
+            north=north,
+            south=south,
+            east=east,
+            west=west,
+            ul_x=ul_x,
+            ul_y=ul_y,
+            x_res=x_res,
+            y_res=y_res,
+        )
+        if _hrrr_crop_has_precip(crop):
+            log.info(
+                "HRRR precip within %.1f mi of campus at F%04d",
+                range_miles,
+                fmin,
+            )
+            return True
+    return False
 
 
 def _timestamp_font(size: int = 16) -> ImageFont.ImageFont:
@@ -661,12 +846,12 @@ def _draw_frame_timestamp(
         odraw.rounded_rectangle(
             (bar_x0, bar_y0, bar_x1, bar_y1),
             radius=3,
-            fill=(0x70, 0x10, 0x10, 255),
+            fill=(*_AGGIE_MAROON_RGB, 255),
         )
     elif fill_w > 0:
         odraw.rectangle(
             (bar_x0, bar_y0, bar_x0 + fill_w, bar_y1),
-            fill=(0x70, 0x10, 0x10, 255),
+            fill=(*_AGGIE_MAROON_RGB, 255),
         )
 
     tick_x = min(max(bar_x0 + fill_w - 1, bar_x0), bar_x1 - 2)
@@ -677,6 +862,70 @@ def _draw_frame_timestamp(
 
     out.alpha_composite(overlay, (box_x0, box_y0))
     return out
+
+
+def _sample_frame_indices(count: int, max_samples: int = 8) -> list[int]:
+    if count <= 0:
+        return []
+    if count <= max_samples:
+        return list(range(count))
+    return sorted(
+        {
+            int(round(i * (count - 1) / (max_samples - 1)))
+            for i in range(max_samples)
+        }
+    )
+
+
+def _quantize_gif_frames(frames: list[Image.Image]) -> list[Image.Image]:
+    """Map every frame to one shared palette so UI colors stay stable.
+
+    Per-frame adaptive quantization (Pillow's default when saving RGB GIFs) makes
+    the maroon progress bar and OSM airport icons shift color as radar changes.
+    """
+    if not frames:
+        return frames
+
+    tw = th = 96
+    sample_idxs = _sample_frame_indices(len(frames), max_samples=8)
+    reserved_h = 16
+    canvas = Image.new("RGB", (tw * len(sample_idxs), th + reserved_h), (0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+
+    # Reserve Aggie maroon + greyscale so the timestamp bar and airport icons
+    # are not remapped toward nearby radar reds/pinks each frame.
+    ui_colors = [
+        _AGGIE_MAROON_RGB,
+        (255, 255, 255),
+        (0, 0, 0),
+        (32, 32, 32),
+        (64, 64, 64),
+        (96, 96, 96),
+        (128, 128, 128),
+        (160, 160, 160),
+        (192, 192, 192),
+        (220, 220, 220),
+    ]
+    band = max(1, canvas.width // len(ui_colors))
+    for i, color in enumerate(ui_colors):
+        draw.rectangle(
+            (i * band, 0, min(canvas.width, (i + 1) * band) - 1, reserved_h - 1),
+            fill=color,
+        )
+
+    for col, idx in enumerate(sample_idxs):
+        thumb = frames[idx].convert("RGB").resize((tw, th), Image.Resampling.BOX)
+        canvas.paste(thumb, (col * tw, reserved_h))
+
+    palette = canvas.quantize(
+        colors=256,
+        method=Image.Quantize.MEDIANCUT,
+        dither=Image.Dither.NONE,
+    )
+    return [
+        frame.convert("RGB").quantize(palette=palette, dither=Image.Dither.NONE)
+        for frame in frames
+    ]
 
 
 def _compose_radar_on_osm(
@@ -696,11 +945,13 @@ async def fetch_radar_map_gif(
     lon: float = TAMU_LON,
     range_miles: float = WEATHER_MAP_RANGE_MILES,
 ) -> bytes:
-    """Build an animated GIF of campus radar (~2h, 5-min steps) with CT timestamps.
+    """Build an animated GIF of campus radar for the next ~2 hours with CT timestamps.
 
-    Uses RainViewer past frames (and nowcast when the API provides them). Native
-    frames are usually 10 minutes apart; mid-frames are alpha-blended to hit the
-    5-minute cadence. OSM is fetched once; radar tiles are fetched per frame.
+    Uses Iowa State IEM NCEP HRRR simulated reflectivity forecast rasters (free,
+    no API key). Frames start at the forecast minute valid “now” and step through
+    the lookahead window. Native HRRR steps are 15 minutes; mid-frames are blended
+    to the configured GIF interval. OSM is fetched once and composited under each
+    radar crop.
     """
     tile_size = 256
     dlat, dlon = _miles_to_deg(lat, range_miles)
@@ -708,27 +959,54 @@ async def fetch_radar_map_gif(
     east, west = lon + dlon, lon - dlon
 
     base_zoom = WEATHER_MAP_BASE_ZOOM
-    radar_zoom = WEATHER_MAP_RADAR_ZOOM
     out_size = WEATHER_MAP_OUTPUT_SIZE
     interval_seconds = WEATHER_MAP_GIF_INTERVAL_MINUTES * 60
 
     bx0, by0, bx1, by1, btx0, bty0, btx1, bty1 = _bbox_tile_window(
         north, south, east, west, base_zoom
     )
-    rx0, ry0, rx1, ry1, rtx0, rty0, rtx1, rty1 = _bbox_tile_window(
-        north, south, east, west, radar_zoom
-    )
 
-    async with aiohttp.ClientSession(headers=HTTP_HEADERS) as meta_session:
-        async with meta_session.get(
-            RAINVIEWER_MAPS_URL, timeout=aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(headers=HTTP_HEADERS) as session:
+        async with session.get(
+            IEM_HRRR_LATEST_META_URL, timeout=aiohttp.ClientTimeout(total=30)
         ) as resp:
             resp.raise_for_status()
             meta = await resp.json(content_type=None)
 
-    host, frame_meta = _rainviewer_frames(meta)
+        init_raw = meta.get("model_init_utc") if isinstance(meta, dict) else None
+        init = _parse_iso(str(init_raw or ""))
+        if init is None:
+            raise RuntimeError("IEM HRRR metadata missing model_init_utc")
 
-    async with aiohttp.ClientSession(headers=_TILE_HEADERS) as session:
+        ul_x, ul_y, x_res, y_res = (
+            IEM_HRRR_UL_X,
+            IEM_HRRR_UL_Y,
+            IEM_HRRR_X_RES,
+            IEM_HRRR_Y_RES,
+        )
+        try:
+            async with session.get(
+                f"{IEM_HRRR_DIR}/refd_0000.wld",
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as wld_resp:
+                if wld_resp.status == 200:
+                    ul_x, ul_y, x_res, y_res = _parse_world_file(await wld_resp.text())
+        except Exception:
+            log.exception("Failed to read IEM HRRR world file; using defaults")
+
+        now = datetime.now(timezone.utc)
+        forecast_mins = _hrrr_forecast_minutes(
+            init=init,
+            now=now,
+            lookahead_minutes=WEATHER_LOOKAHEAD_MINUTES,
+        )
+        log.info(
+            "IEM HRRR GIF init=%s minutes=%s..%s",
+            init.isoformat(),
+            forecast_mins[0],
+            forecast_mins[-1],
+        )
+
         osm_canvas = await _stitch_osm(
             session,
             tx0=btx0,
@@ -742,29 +1020,46 @@ async def fetch_radar_map_gif(
             osm_canvas, x0=bx0, y0=by0, x1=bx1, y1=by1, tx0=btx0, ty0=bty0
         )
 
-        async def _radar_frame(path: str) -> Image.Image:
-            radar_canvas = await _stitch_radar(
-                session,
-                host=host,
-                path=path,
-                tx0=rtx0,
-                ty0=rty0,
-                tx1=rtx1,
-                ty1=rty1,
-                zoom=radar_zoom,
-                tile_size=tile_size,
+        async def _fetch_forecast_crop(fmin: int) -> tuple[int, Image.Image]:
+            url = f"{IEM_HRRR_DIR}/refd_{fmin:04d}.png"
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=60)) as resp:
+                resp.raise_for_status()
+                data = await resp.read()
+            raster = Image.open(BytesIO(data))
+            cropped = _crop_hrrr_latlon(
+                raster,
+                north=north,
+                south=south,
+                east=east,
+                west=west,
+                ul_x=ul_x,
+                ul_y=ul_y,
+                x_res=x_res,
+                y_res=y_res,
             )
-            radar_crop = _crop_stitched(
-                radar_canvas, x0=rx0, y0=ry0, x1=rx1, y1=ry1, tx0=rtx0, ty0=rty0
-            )
-            return _compose_radar_on_osm(osm_crop, radar_crop, out_size=out_size)
+            radar_rgba = _hrrr_palette_rgba(cropped)
+            valid = init + timedelta(minutes=fmin)
+            unix_time = int(valid.timestamp())
+            return unix_time, radar_rgba
 
-        # Sequential frames share one session; tiles within a frame are parallel.
-        composed: list[tuple[int, Image.Image]] = []
-        for unix_time, path in frame_meta:
-            composed.append((unix_time, await _radar_frame(path)))
+        native: list[tuple[int, Image.Image]] = []
+        for fmin in forecast_mins:
+            try:
+                native.append(await _fetch_forecast_crop(fmin))
+            except Exception:
+                log.exception("Failed to fetch IEM HRRR refd_%04d", fmin)
 
-    timed = _expand_frames_to_interval(composed, interval_seconds=interval_seconds)
+    if not native:
+        raise RuntimeError("No IEM HRRR forecast frames available for radar GIF")
+
+    timed_radar = _expand_frames_to_interval(native, interval_seconds=interval_seconds)
+    timed = [
+        (
+            unix_time,
+            _compose_radar_on_osm(osm_crop, radar_crop, out_size=out_size),
+        )
+        for unix_time, radar_crop in timed_radar
+    ]
     t0 = timed[0][0]
     t1 = timed[-1][0]
     span = max(1, t1 - t0)
@@ -776,6 +1071,10 @@ async def fetch_radar_map_gif(
         ).convert("RGB")
         for unix_time, img in timed
     ]
+    # Hold first/last frames briefly so the loop is easier to read.
+    gif_frames = [gif_frames[0], *gif_frames, gif_frames[-1], gif_frames[-1]]
+    # One shared palette keeps the maroon bar and OSM icons from shifting.
+    gif_frames = _quantize_gif_frames(gif_frames)
 
     buf = BytesIO()
     gif_frames[0].save(
@@ -785,7 +1084,7 @@ async def fetch_radar_map_gif(
         append_images=gif_frames[1:],
         duration=WEATHER_MAP_GIF_FRAME_MS,
         loop=0,
-        optimize=True,
+        optimize=False,
         disposal=2,
     )
     return buf.getvalue()
@@ -796,31 +1095,30 @@ def _parse_retrieved_at(value: str | None) -> datetime | None:
     return _parse_iso(value)
 
 
+def _forecast_window_label() -> str:
+    hours = WEATHER_LOOKAHEAD_MINUTES // 60
+    return f"{hours} hour" if hours == 1 else f"{hours} hours"
+
+
 def build_weather_embed(
-    kinds: list[str],
     summary: str,
     *,
-    heading: str = "Weather Alert — Texas A&M Campus",
+    heading: str | None = None,
     retrieved_at: str | datetime | None = None,
     image_url: str | None = None,
     flag: dict[str, Any] | None = None,
     temp_high: int | None = None,
     temp_low: int | None = None,
+    pop_max: int | None = None,
+    pop_min: int | None = None,
 ) -> discord.Embed:
-    kind_labels = []
-    if "thunder" in kinds:
-        kind_labels.append("thunder")
-    if "rain" in kinds:
-        kind_labels.append("rain")
-    kinds_text = " and ".join(kind_labels) if kind_labels else "precipitation"
-    hours = WEATHER_LOOKAHEAD_MINUTES // 60
-    window_label = f"{hours} hour" if hours == 1 else f"{hours} hours"
-
-    description = (
-        f"**{kinds_text.capitalize()}** expected within about **{window_label}** "
-        f"at Texas A&M main campus.\n\n"
-        f"NWS: {summary}"
-    )
+    window = _forecast_window_label()
+    if heading is None:
+        heading = f"Weather Alert — Texas A&M · Next {window}"
+    description = f"**Forecast for the next {window}**\n{summary}"
+    pop_line = _format_pop_line(pop_max, pop_min)
+    if pop_line:
+        description = f"{description}\n{pop_line}"
     temp_line = _format_temp_line(temp_high, temp_low)
     if temp_line:
         description = f"{description}\n{temp_line}"
@@ -843,9 +1141,9 @@ def build_weather_embed(
         when = _parse_retrieved_at(retrieved_at)
     if when is not None:
         embed.timestamp = when
-        embed.set_footer(text="Retrieved · Radar: RainViewer · Flag: Corps WX")
+        embed.set_footer(text="Retrieved · Radar: IEM HRRR · Flag: Corps WX")
     elif image_url:
-        embed.set_footer(text="Radar: RainViewer · Flag: Corps WX")
+        embed.set_footer(text="Radar: IEM HRRR · Flag: Corps WX")
     return embed
 
 
@@ -855,29 +1153,40 @@ def build_weather_show_embed(
     image_attachment: str = "attachment://radar.gif",
     include_map_image: bool = True,
 ) -> discord.Embed:
-    hours = WEATHER_LOOKAHEAD_MINUTES // 60
-    window_label = f"{hours} hour" if hours == 1 else f"{hours} hours"
+    window = _forecast_window_label()
+    miles = threat.get("threat_range_miles")
+    if not isinstance(miles, (int, float)):
+        miles = WEATHER_THREAT_RANGE_MILES
 
     if threat.get("active"):
         kinds = list(threat.get("kinds") or [])
         kind_text = ", ".join(kinds) if kinds else "precipitation"
         threat_line = (
-            f"**Threat (next {window_label}):** active ({kind_text})\n"
-            f"NWS: {threat.get('summary', '')}"
+            f"**Threat (within {miles:g} mi):** active ({kind_text})\n"
+            f"{threat.get('summary', '')}"
         )
     else:
         threat_line = (
-            f"**Threat (next {window_label}):** none — "
-            f"{threat.get('summary', f'No rain or thunder expected in the next {window_label}')}"
+            f"**Threat (within {miles:g} mi):** none — "
+            f"{threat.get('summary', f'No rain or thunder expected in the next {window}')}"
         )
 
+    pop_line = _format_pop_line(
+        threat.get("pop_max") if isinstance(threat.get("pop_max"), int) else None,
+        threat.get("pop_min") if isinstance(threat.get("pop_min"), int) else None,
+    )
     temp_line = _format_temp_line(
         threat.get("temp_high") if isinstance(threat.get("temp_high"), int) else None,
         threat.get("temp_low") if isinstance(threat.get("temp_low"), int) else None,
     )
     flag_block = _format_corps_flag_block(threat.get("flag"))
 
-    parts = [threat_line]
+    parts = [
+        f"**Forecast for the next {window}**",
+        threat_line,
+    ]
+    if pop_line:
+        parts.append(pop_line)
     if temp_line:
         parts.append(temp_line)
     if flag_block:
@@ -885,7 +1194,7 @@ def build_weather_show_embed(
 
     embed = widen_embed(
         discord.Embed(
-            title="Weather near Texas A&M",
+            title=f"Weather near Texas A&M · Next {window}",
             description="\n\n".join(parts),
             color=AGGIE_MAROON,
         )
@@ -895,5 +1204,5 @@ def build_weather_show_embed(
     when = _parse_retrieved_at(threat.get("retrieved_at"))
     if when is not None:
         embed.timestamp = when
-    embed.set_footer(text="Retrieved · Map: OSM + RainViewer · Flag: Corps WX")
+    embed.set_footer(text="Retrieved · Map: OSM + IEM HRRR · Flag: Corps WX")
     return embed

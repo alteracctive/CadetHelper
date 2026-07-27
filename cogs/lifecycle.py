@@ -6,8 +6,10 @@ import discord
 from discord.ext import commands
 
 import storage
+from cogs.errors import guild_interaction_gate
 from config import AGGIE_MAROON, log
 from embeds import widen_embed
+from ephemeral_ttl import install_ephemeral_idle_dismiss
 
 
 async def sync_app_commands(
@@ -51,6 +53,8 @@ async def sync_app_commands(
 class LifecycleCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        # Tree-level gate for setup / interactions_enabled (idempotent re-assign).
+        bot.tree.interaction_check = guild_interaction_gate
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
@@ -59,10 +63,29 @@ class LifecycleCog(commands.Cog):
             self.bot.user,
             self.bot.user.id if self.bot.user else "?",
         )
+        for guild in self.bot.guilds:
+            try:
+                storage.touch_guild(guild.id, guild.name)
+            except OSError:
+                log.exception(
+                    "Failed to refresh guild file for %s (%s)",
+                    guild.name,
+                    guild.id,
+                )
         try:
             await sync_app_commands(self.bot)
         except Exception:
             log.exception("Failed to sync application commands")
+
+        try:
+            await self.bot.change_presence(
+                activity=discord.Activity(
+                    type=discord.ActivityType.watching,
+                    name="/help",
+                )
+            )
+        except discord.HTTPException:
+            log.exception("Failed to set presence")
 
         polling = self.bot.get_cog("PollingCog")
         if polling is not None:
@@ -71,6 +94,10 @@ class LifecycleCog(commands.Cog):
     @commands.Cog.listener()
     async def on_guild_join(self, guild: discord.Guild) -> None:
         log.info("Joined guild %s (%s)", guild.name, guild.id)
+        try:
+            storage.touch_guild(guild.id, guild.name)
+        except OSError:
+            log.exception("Failed to create guild file for %s", guild.id)
         try:
             await sync_app_commands(self.bot, guild=guild)
         except Exception:
@@ -97,7 +124,9 @@ class LifecycleCog(commands.Cog):
                     "Thanks for adding me!\n\n"
                     "An admin should run **`/setup`** and pick the channel where "
                     "Uniform of the Day alerts should be posted.\n\n"
-                    "Use **`/help`** anytime for a command list."
+                    "CadetHelper will not respond to other commands until setup "
+                    "is finished.\n\n"
+                    "Use **`/help`** after setup for a command list."
                 ),
                 color=AGGIE_MAROON,
             )
@@ -114,4 +143,5 @@ class LifecycleCog(commands.Cog):
 
 
 async def setup(bot: commands.Bot) -> None:
+    install_ephemeral_idle_dismiss(bot)
     await bot.add_cog(LifecycleCog(bot))
