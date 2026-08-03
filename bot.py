@@ -12,6 +12,7 @@ EXTENSIONS = (
     "cogs.weather_cmds",
     "cogs.bus_cmds",
     "cogs.calendar_cmds",
+    "cogs.subscriptions",
     "cogs.utility",
     "cogs.lifecycle",
 )

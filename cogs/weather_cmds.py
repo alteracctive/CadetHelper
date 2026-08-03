@@ -138,13 +138,6 @@ class WeatherCog(commands.Cog):
         description="Show campus weather outlook and a nearby rain/thunder radar loop",
     )
     async def weather_show(self, interaction: discord.Interaction) -> None:
-        if interaction.guild is None:
-            await interaction.response.send_message(
-                "This command can only be used in a server.",
-                ephemeral=True,
-            )
-            return
-
         await interaction.response.defer(ephemeral=True)
 
         try:
@@ -215,7 +208,7 @@ class WeatherCog(commands.Cog):
             return
 
         await interaction.response.defer(ephemeral=True)
-        if not await can_dm_user(user):
+        if interaction.guild is not None and not await can_dm_user(user):
             await interaction.followup.send(
                 "I can't DM you. Enable **Allow direct messages from server members** "
                 "in Discord Privacy Settings (for a server we share), then try again.",
@@ -228,7 +221,8 @@ class WeatherCog(commands.Cog):
         await interaction.followup.send(
             "Subscribed. When rain or thunder is forecast for Texas A&M main campus "
             "in the next ~2 hours, I'll DM you an alert. This applies across all "
-            "servers that use CadetHelper. Use `/weather subscribe false` to stop.",
+            "servers that use CadetHelper. Use `/weather subscribe false` or "
+            "`/subscriptions` to stop.",
             ephemeral=True,
         )
 

@@ -28,6 +28,7 @@ from bus import (
     direction_label,
     fetch_next_departures,
     get_live_route_map,
+    get_routes,
     get_stops_and_map,
     route_label,
 )
@@ -43,7 +44,12 @@ from events import (
     get_guild_month_events,
     index_events_by_day,
 )
-from posting import set_alert_channel, set_uod_alert_channel, set_weather_alert_channel
+from posting import (
+    can_dm_user,
+    set_alert_channel,
+    set_uod_alert_channel,
+    set_weather_alert_channel,
+)
 from cogs.errors import member_has_manage_guild
 
 HelpTab = Literal["general", "uod", "weather", "bus", "calendar", "admin", "debug"]
@@ -72,6 +78,8 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
             "optional **campus weather** alerts (rain/thunder), and **Aggie Spirit** "
             "live bus ETAs / map plus optional ETA DMs.\n\n"
             "`/help` — this panel (use the buttons below for each topic)\n"
+            "`/subscriptions` — manage your personal UOD, weather, and bus DM "
+            "subscriptions (works in **server channels or DMs** with the bot)\n"
             "`/ping` — check whether the bot is online and measure latency\n"
             "`/link` — Corps website and apps links"
         ),
@@ -83,7 +91,8 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
             "`/uod show` — show the stored UOD privately (no live fetch)\n"
             "`/uod announce` — post the stored UOD in this channel\n"
             "`/uod subscribe` — DM you when UOD differs from the first of the day "
-            "(day starts 7 AM CT; global; requires `true`/`false`)\n\n"
+            "(day starts 7 AM CT; global; requires `true`/`false`)\n"
+            "`/subscriptions` — same UOD toggle plus weather/bus (also works in DMs)\n\n"
             "**Manage Server** or **Bot Admin**\n"
             "`/uod channel` — set UOD channel (default if unset, else override)\n"
             "`/uod change` — turn UOD change alerts on or off\n"
@@ -101,7 +110,8 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
             "**Anyone**\n"
             "`/weather show` — live 2-hour outlook, Corps flag, and radar GIF\n"
             "`/weather subscribe` — DM you on rain/thunder alerts "
-            "(global across servers; requires `true`/`false`)\n\n"
+            "(global across servers; requires `true`/`false`)\n"
+            "`/subscriptions` — same weather toggle plus UOD/bus (also works in DMs)\n\n"
             "**Manage Server** or **Bot Admin**\n"
             "`/weather change` — turn campus weather alerts on or off\n"
             "`/weather channel` — set a weather channel override "
@@ -124,7 +134,9 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
             "`/bus subscribe` — pick a route, direction, stop, weekdays, and time "
             "(Central Time); shows a cached route map when picking stops; "
             "at that time the bot DMs the next 3 bus ETAs\n"
-            "`/bus unsubscribe` — remove one of your bus DM subscriptions\n\n"
+            "`/bus unsubscribe` — remove one of your bus DM subscriptions\n"
+            "`/subscriptions` — manage bus (and UOD/weather) DMs from one panel "
+            "(also works in DMs with the bot)\n\n"
             "**Manage Server** or **Bot Admin**\n"
             "`/bus_forced` — clear cached routes, stops/paths, and map PNGs, "
             "then re-fetch the Aggie Spirit route list "
@@ -314,6 +326,275 @@ class HelpPanelView(discord.ui.View):
         _button: discord.ui.Button,
     ) -> None:
         await self._switch(interaction, "debug")
+
+
+def subscriptions_embed(user_id: int) -> discord.Embed:
+    """Status embed for personal UOD / weather / bus DM subscriptions."""
+    uod_on = storage.is_uod_subscriber(user_id)
+    weather_on = storage.is_weather_subscriber(user_id)
+    bus_subs = storage.get_bus_subscriptions_for_user(user_id)
+
+    uod_line = "On" if uod_on else "Off"
+    weather_line = "On" if weather_on else "Off"
+    if bus_subs:
+        bus_listing = "\n".join(
+            f"• {storage.format_bus_subscription(s)}" for s in bus_subs
+        )
+    else:
+        bus_listing = "_None_"
+
+    return widen_embed(
+        discord.Embed(
+            title="Your CadetHelper subscriptions",
+            description=(
+                "Personal DMs are **global** (same across every server). "
+                "You can manage them here in a server or in a **DM with the bot**.\n\n"
+                f"**UOD change DMs:** {uod_line}\n"
+                "Alert when the Uniform of the Day differs from the first of the day "
+                "(day starts 7:00 AM CT).\n\n"
+                f"**Weather alert DMs:** {weather_line}\n"
+                "Alert when rain/thunder is forecast for Texas A&M main campus "
+                "(~2 hour window).\n\n"
+                f"**Bus ETA DMs** ({len(bus_subs)}/"
+                f"{BUS_MAX_SUBSCRIPTIONS_PER_USER})\n"
+                f"{bus_listing}\n\n"
+                "Use the buttons below to toggle UOD/weather or add/remove bus "
+                "schedules."
+            ),
+            color=AGGIE_MAROON,
+        )
+    )
+
+
+class SubscriptionsPanelView(discord.ui.View):
+    """Ephemeral panel to manage personal UOD / weather / bus DM subscriptions."""
+
+    def __init__(self, *, user_id: int) -> None:
+        super().__init__(timeout=300)
+        self.user_id = user_id
+        self._sync_toggle_styles()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "Only the person who ran `/subscriptions` can use these controls.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def on_timeout(self) -> None:
+        self.stop()
+
+    def _sync_toggle_styles(self) -> None:
+        uod_on = storage.is_uod_subscriber(self.user_id)
+        weather_on = storage.is_weather_subscriber(self.user_id)
+        for child in self.children:
+            if not isinstance(child, discord.ui.Button) or child.custom_id is None:
+                continue
+            if child.custom_id == "subs:uod":
+                child.label = f"UOD: {'On' if uod_on else 'Off'}"
+                child.style = (
+                    discord.ButtonStyle.success
+                    if uod_on
+                    else discord.ButtonStyle.secondary
+                )
+            elif child.custom_id == "subs:weather":
+                child.label = f"Weather: {'On' if weather_on else 'Off'}"
+                child.style = (
+                    discord.ButtonStyle.success
+                    if weather_on
+                    else discord.ButtonStyle.secondary
+                )
+
+    async def _refresh(self, interaction: discord.Interaction) -> None:
+        self._sync_toggle_styles()
+        await interaction.response.edit_message(
+            embed=subscriptions_embed(self.user_id),
+            view=self,
+        )
+
+    async def _ensure_can_receive_dms(
+        self,
+        interaction: discord.Interaction,
+    ) -> bool:
+        """True if the bot can DM the user. Skips probe when already in a DM."""
+        if interaction.guild is None:
+            return True
+        if await can_dm_user(interaction.user):
+            return True
+        await interaction.followup.send(
+            "I can't DM you. Enable **Allow direct messages from server members** "
+            "in Discord Privacy Settings (for a server we share), then try again.",
+            ephemeral=True,
+        )
+        return False
+
+    @discord.ui.button(
+        label="UOD: Off",
+        style=discord.ButtonStyle.secondary,
+        custom_id="subs:uod",
+        row=0,
+    )
+    async def toggle_uod(
+        self,
+        interaction: discord.Interaction,
+        _button: discord.ui.Button,
+    ) -> None:
+        currently = storage.is_uod_subscriber(self.user_id)
+        if currently:
+            storage.set_uod_subscriber(self.user_id, False)
+            log.info("User %s unsubscribed from UOD DMs via /subscriptions", self.user_id)
+            await self._refresh(interaction)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await self._ensure_can_receive_dms(interaction):
+            return
+        storage.set_uod_subscriber(self.user_id, True)
+        log.info("User %s subscribed to UOD DMs via /subscriptions", self.user_id)
+        self._sync_toggle_styles()
+        await interaction.edit_original_response(
+            embed=subscriptions_embed(self.user_id),
+            view=self,
+        )
+
+    @discord.ui.button(
+        label="Weather: Off",
+        style=discord.ButtonStyle.secondary,
+        custom_id="subs:weather",
+        row=0,
+    )
+    async def toggle_weather(
+        self,
+        interaction: discord.Interaction,
+        _button: discord.ui.Button,
+    ) -> None:
+        currently = storage.is_weather_subscriber(self.user_id)
+        if currently:
+            storage.set_weather_subscriber(self.user_id, False)
+            log.info(
+                "User %s unsubscribed from weather DMs via /subscriptions",
+                self.user_id,
+            )
+            await self._refresh(interaction)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await self._ensure_can_receive_dms(interaction):
+            return
+        storage.set_weather_subscriber(self.user_id, True)
+        log.info("User %s subscribed to weather DMs via /subscriptions", self.user_id)
+        self._sync_toggle_styles()
+        await interaction.edit_original_response(
+            embed=subscriptions_embed(self.user_id),
+            view=self,
+        )
+
+    @discord.ui.button(
+        label="Add bus",
+        style=discord.ButtonStyle.primary,
+        custom_id="subs:bus_add",
+        row=1,
+    )
+    async def add_bus(
+        self,
+        interaction: discord.Interaction,
+        _button: discord.ui.Button,
+    ) -> None:
+        existing = storage.get_bus_subscriptions_for_user(self.user_id)
+        if len(existing) >= BUS_MAX_SUBSCRIPTIONS_PER_USER:
+            await interaction.response.send_message(
+                f"You already have {BUS_MAX_SUBSCRIPTIONS_PER_USER} bus "
+                "subscriptions. Remove one with **Manage bus** first.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        if not await self._ensure_can_receive_dms(interaction):
+            return
+
+        try:
+            routes = await get_routes()
+        except Exception:
+            log.exception("Failed to load Aggie Spirit routes for /subscriptions")
+            await interaction.followup.send(
+                "Could not load Aggie Spirit routes right now. Try again later.",
+                ephemeral=True,
+            )
+            return
+
+        if not routes:
+            await interaction.followup.send(
+                "No Aggie Spirit routes are available right now.",
+                ephemeral=True,
+            )
+            return
+
+        view = BusSubscribeView(user_id=self.user_id, routes=routes)
+        await interaction.followup.send(
+            embed=bus_subscribe_embed(view),
+            view=view,
+            ephemeral=True,
+        )
+
+    @discord.ui.button(
+        label="Manage bus",
+        style=discord.ButtonStyle.secondary,
+        custom_id="subs:bus_manage",
+        row=1,
+    )
+    async def manage_bus(
+        self,
+        interaction: discord.Interaction,
+        _button: discord.ui.Button,
+    ) -> None:
+        existing = storage.get_bus_subscriptions_for_user(self.user_id)
+        if not existing:
+            await interaction.response.send_message(
+                "You have no bus subscriptions. Use **Add bus** to create one.",
+                ephemeral=True,
+            )
+            return
+
+        view = BusUnsubscribeView(user_id=self.user_id)
+        await interaction.response.send_message(
+            embed=bus_unsubscribe_embed(self.user_id),
+            view=view,
+            ephemeral=True,
+        )
+
+    @discord.ui.button(
+        label="Refresh",
+        style=discord.ButtonStyle.secondary,
+        custom_id="subs:refresh",
+        row=2,
+    )
+    async def refresh(
+        self,
+        interaction: discord.Interaction,
+        _button: discord.ui.Button,
+    ) -> None:
+        await self._refresh(interaction)
+
+    @discord.ui.button(
+        label="Close",
+        style=discord.ButtonStyle.danger,
+        custom_id="subs:close",
+        row=2,
+    )
+    async def close_panel(
+        self,
+        interaction: discord.Interaction,
+        _button: discord.ui.Button,
+    ) -> None:
+        self.stop()
+        await interaction.response.edit_message(
+            content="Subscriptions panel closed.",
+            embed=None,
+            view=None,
+        )
 
 
 def setup_embed(guild: discord.Guild, step: SetupStep = "admins") -> discord.Embed:

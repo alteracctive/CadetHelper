@@ -99,7 +99,7 @@ class BusCog(commands.Cog):
             return
 
         await interaction.response.defer(ephemeral=True)
-        if not await can_dm_user(interaction.user):
+        if interaction.guild is not None and not await can_dm_user(interaction.user):
             await interaction.followup.send(
                 "I can't DM you. Open your privacy settings so server members "
                 "can message you, then try `/bus subscribe` again.",

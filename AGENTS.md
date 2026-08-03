@@ -21,14 +21,15 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `bus.py` | Aggie Spirit (Ride Systems) routes/stops/next ETAs + bus DM embed |
 | `posting.py` | Channel resolve/permissions, send + broadcast (UOD + weather channels and DM subscribers) |
 | `embeds.py` | Shared embed helpers (e.g. widen layout) |
-| `views.py` | Ephemeral UI panels (`/setup` wizard, `/uod daily`, `/uod auto`, `/weather daily`, `/weather auto`, `/sleeptime`, `/help` tabs, `/calendar`, `/bus eta`, `/bus map`, `/bus subscribe`, `/bus unsubscribe`) |
+| `views.py` | Ephemeral UI panels (`/setup` wizard, `/uod daily`, `/uod auto`, `/weather daily`, `/weather auto`, `/sleeptime`, `/help` tabs, `/subscriptions`, `/calendar`, `/bus eta`, `/bus map`, `/bus subscribe`, `/bus unsubscribe`) |
 | `cogs/admin.py` | `/setup`, `/sleeptime` |
 | `cogs/uod_cmds.py` | `/help`, `/uod` group (`show`, `announce`, `subscribe`, `channel`, `change`, `daily`, `auto`), `/uod_forced` |
 | `cogs/weather_cmds.py` | `/weather` group (`change`, `channel`, `show`, `subscribe`, `daily`, `auto`), `/weather_alert` |
 | `cogs/bus_cmds.py` | `/bus` group (`eta`, `map`, `subscribe`, `unsubscribe`), `/bus_forced` |
+| `cogs/subscriptions.py` | `/subscriptions` (personal UOD/weather/bus DM panel; works in DMs) |
 | `cogs/calendar_cmds.py` | `/calendar`, `/calendar_forced`, `/calendar_admin` |
 | `cogs/utility.py` | `/ping`, `/link`, `/uptime` |
-| `cogs/lifecycle.py` | `on_ready` / guild join-remove, command sync |
+| `cogs/lifecycle.py` | `on_ready` / guild join-remove, hybrid slash-command sync (DM globals + guild) |
 | `cogs/polling.py` | UOD change poll + Central Time auto-post (UOD + weather) + weather threat loops + bus DM schedule poll |
 | `cogs/errors.py` | Shared Manage Server / Bot Admin checks and error replies |
 | `storage.py` | JSON persistence for per-guild channel config + last known UOD + weather state |
@@ -99,7 +100,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 - Legacy `data/config.json` (all guilds in one file) is migrated on first access into `global.json` + `guilds/<id>.json`, then renamed to `config.json.bak`.
 - Alert **channels are per guild** (`data/guilds/<guild_id>.json`). Leading meta fields (written first in the JSON):
   - `guild_name`: Discord server name; set/refreshed on `on_guild_join` and each `on_ready` (bot restart)
-  - `setup_completed`: bool (default `false`; missing key treated as `true` only when `channel_id` is already set — grandfathered configs). Set to `true` when an admin finishes the `/setup` wizard (**Finish**). Until then, slash commands other than `/setup` reply asking to run setup first; automatic UOD/weather posts are skipped
+  - `setup_completed`: bool (default `false`; missing key treated as `true` only when `channel_id` is already set — grandfathered configs). Set to `true` when an admin finishes the `/setup` wizard (**Finish**). Until then, most slash commands reply asking to run setup first; automatic UOD/weather posts are skipped. Personal commands still work without setup: `/setup`, `/subscriptions`, `/help`, `/ping`, `/link`, `/uptime`, `/uod show|announce|subscribe`, `/weather show|subscribe`, `/bus eta|map|subscribe|unsubscribe`, `/calendar`
   - `interactions_enabled`: bool (default `true`). Developer kill-switch in the guild JSON: when `false`, the bot does not run slash commands/components for that server and skips automatic posts until set back to `true`
   - `channel_id`: default auto-message channel
   - `uod_channel_id`: optional UOD override (`null` → use `channel_id`)
@@ -125,13 +126,14 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 
 | Command | Who | Behavior |
 |---------|-----|----------|
-| `/setup` | Manage Server or Bot Admin | Ephemeral step-by-step wizard: **Bot Admins** (Manage Server only to edit) → **Channel** (default auto channel; required before Next) → **UOD** (optional override + change-alert toggle) → **Weather** (optional override + weather-alert toggle) → **Sleeptime** (quiet hours; optional). **Finish** marks `setup_completed`. Allowed even when setup is not yet complete; other commands are blocked until then |
+| `/setup` | Manage Server or Bot Admin | Ephemeral step-by-step wizard: **Bot Admins** (Manage Server only to edit) → **Channel** (default auto channel; required before Next) → **UOD** (optional override + change-alert toggle) → **Weather** (optional override + weather-alert toggle) → **Sleeptime** (quiet hours; optional). **Finish** marks `setup_completed`. Allowed even when setup is not yet complete; other **server** commands are blocked until then (personal subscription/utility commands listed under `/subscriptions` / `/help` still work) |
 | `/uod channel channel:` | Manage Server or Bot Admin | Sets default channel if unset, otherwise sets UOD override |
 | `/uod change enabled:` | Manage Server or Bot Admin | Turn UOD change alerts on (`true`) or off (`false`). Enabling needs a resolvable UOD channel. Does not affect scheduled auto posts or manual commands |
 | `/uod daily` | Manage Server or Bot Admin | Ephemeral panel with 7 day toggle buttons (default Mon–Fri on). Selected days may receive **automatic UOD change alerts**. Does not affect `/uod auto` schedules or personal DMs |
 | `/uod auto` | Manage Server or Bot Admin | Ephemeral panel to add/remove day+time schedules (Central Time); lists existing schedules. Scheduled posts fire on those times regardless of `/uod daily` |
 | `/sleeptime` | Manage Server or Bot Admin | Ephemeral panel to add/remove quiet-hour windows (Central Time, hour precision, optional weekdays; overnight allowed). During sleeptime, **automatic** UOD (scheduled + change) and weather (scheduled + threat) alerts are skipped; user-called commands are not |
 | `/help` | Anyone | Ephemeral tabbed command list (General / UOD / Weather / Bus / Calendar / Admin / Debug buttons) |
+| `/subscriptions` | Anyone | Ephemeral panel to toggle personal **UOD** / **weather** DM opt-ins and add/remove **bus** ETA schedules. Works in servers and in a **DM with the bot** (no server access required). Same global subscriber/bus storage as the `/uod subscribe`, `/weather subscribe`, and `/bus` commands |
 | `/ping` | Anyone | Ephemeral latency check (WebSocket + round-trip) |
 | `/link` | Anyone | Ephemeral Corps links: [cadets.tamu.edu](https://cadets.tamu.edu/) and [corpsapps.tamu.edu](https://corpsapps.tamu.edu/) |
 | `/uptime` | Anyone | Ephemeral how long the bot process has been online (duration + start time) |
@@ -157,7 +159,10 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 
 On `on_guild_join`, bot creates/refreshes the guild JSON (`guild_name`, defaults), syncs commands, and posts a short “run `/setup`” tip in the system channel (or first writable text channel). On `on_ready`, every joined guild’s `guild_name` is refreshed.
 
-Commands are synced **per guild only** on `on_ready` / `on_guild_join` via `tree.copy_global_to(guild=…)` then `tree.sync(guild=…)`. Global commands are cleared on startup so Discord does not show each command twice. A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup`).
+Commands use **hybrid sync** on `on_ready` / `on_guild_join`:
+- **Global (DM):** `/subscriptions` — manage personal UOD/weather/bus DMs in a DM with the bot (global propagation can take up to ~1 hour after first publish; also appears in servers once propagated)
+- **Per guild:** all other commands via `tree.copy_global_to(guild=…)` then remove `/subscriptions` and `tree.sync(guild=…)` — avoids listing `/subscriptions` twice; keeps `/help` and the rest instant in servers
+A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup` and the personal bypass list above). DMs (`guild is None`) are never gated by setup.
 
 ### Poll loop
 
@@ -256,7 +261,7 @@ python bot.py
 3. **Do not commit secrets**: `.env`, tokens, or real `data/global.json` / `data/guilds/*.json` / `data/bus_subscriptions.json` / `data/bus_routes.json` / `data/bus_patterns.json` / `data/bus_maps/` / `data/subscribers.json` contents.
 4. **Do not add login/SSO scraping** for cadets.tamu.edu; stick to the public WP JSON endpoints (UOD page + Tribe events). Aggie Spirit may use the public Ride Systems CSRF pair only (no account login).
 5. **Preserve User-Agent** on HTTP fetches to that host (UOD page + Tribe events), to `api.weather.gov`, to `corpswx.dsaapps.tamu.edu`, to Iowa State IEM (`mesonet.agron.iastate.edu`), and to Aggie Spirit (`aggiespirit.ts.tamu.edu`). OSM tiles (`tile.openstreetmap.org`) must use the identifying `OSM_TILE_HEADERS` UA (not the browser-like `HTTP_HEADERS` string — OSM blocks that with a 403 tile image).
-6. **Permission model**: `/setup`, `/uod channel`, `/uod change`, `/uod daily`, `/uod auto`, `/sleeptime`, `/uod_forced`, `/calendar_forced`, `/calendar_admin`, `/weather change`, `/weather channel`, `/weather daily`, `/weather auto`, `/weather_alert`, and `/bus_forced` require **Manage Server or Bot Admin**; only Manage Server may edit the Bot Admins list in `/setup`. `/calendar`, `/help`, `/ping`, `/link`, `/uptime`, `/uod show`, `/uod announce`, `/uod subscribe`, `/weather show`, `/weather subscribe`, `/bus eta`, `/bus map`, `/bus subscribe`, and `/bus unsubscribe` are usable by anyone. Bot needs Send Messages + Embed Links in the chosen channel.
+6. **Permission model**: `/setup`, `/uod channel`, `/uod change`, `/uod daily`, `/uod auto`, `/sleeptime`, `/uod_forced`, `/calendar_forced`, `/calendar_admin`, `/weather change`, `/weather channel`, `/weather daily`, `/weather auto`, `/weather_alert`, and `/bus_forced` require **Manage Server or Bot Admin**; only Manage Server may edit the Bot Admins list in `/setup`. `/calendar`, `/help`, `/subscriptions`, `/ping`, `/link`, `/uptime`, `/uod show`, `/uod announce`, `/uod subscribe`, `/weather show`, `/weather subscribe`, `/bus eta`, `/bus map`, `/bus subscribe`, and `/bus unsubscribe` are usable by anyone. `/subscriptions` is also registered globally so it works in a DM with the bot. Bot needs Send Messages + Embed Links in the chosen channel.
 7. Prefer small, focused changes. Match existing logging style (`cadethelper` logger).
 8. If adding features (e.g. role pings), keep them guild-aware and document them here.
 9. Scheduled auto posts use **Central Time** (`America/Chicago`). Keep `tzdata` in requirements for Windows.

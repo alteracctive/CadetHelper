@@ -10,7 +10,30 @@ from config import log
 
 SETUP_REQUIRED_MSG = (
     "An admin needs to run **`/setup`** at least once before CadetHelper "
-    "can be used in this server."
+    "can be used in this server. Personal DM subscriptions still work via "
+    "`/subscriptions` (also in a DM with the bot)."
+)
+
+# Slash commands that do not require guild setup (personal / always-available).
+SETUP_BYPASS_COMMANDS = frozenset(
+    {
+        "setup",
+        "subscriptions",
+        "help",
+        "ping",
+        "link",
+        "uptime",
+        "uod show",
+        "uod announce",
+        "uod subscribe",
+        "weather show",
+        "weather subscribe",
+        "bus eta",
+        "bus map",
+        "bus subscribe",
+        "bus unsubscribe",
+        "calendar",
+    }
 )
 
 
@@ -61,6 +84,39 @@ def _top_level_command_name(interaction: discord.Interaction) -> str | None:
     return None
 
 
+def _qualified_command_name(interaction: discord.Interaction) -> str | None:
+    """Return the full slash path (e.g. ``uod subscribe``, ``help``)."""
+    command = interaction.command
+    if command is not None:
+        return command.qualified_name
+
+    data = interaction.data
+    if not isinstance(data, dict):
+        return None
+    name = data.get("name")
+    if not isinstance(name, str) or not name:
+        return None
+
+    # Walk nested options for subcommand / group+subcommand.
+    options = data.get("options")
+    parts = [name]
+    while isinstance(options, list) and options:
+        opt = options[0]
+        if not isinstance(opt, dict):
+            break
+        opt_type = opt.get("type")
+        opt_name = opt.get("name")
+        # 1 = subcommand, 2 = subcommand group (discord.AppCommandOptionType)
+        if opt_type in (1, 2) and isinstance(opt_name, str):
+            parts.append(opt_name)
+            options = opt.get("options")
+            if opt_type == 1:
+                break
+            continue
+        break
+    return " ".join(parts)
+
+
 async def _reply_gate_message(interaction: discord.Interaction, message: str) -> None:
     try:
         if interaction.response.is_done():
@@ -75,8 +131,8 @@ async def guild_interaction_gate(interaction: discord.Interaction) -> bool:
     """Tree-level gate: disabled guilds stay silent; unset servers need ``/setup``.
 
     Component/modal interactions are allowed when setup is incomplete so the
-    setup wizard itself can finish. Slash commands other than ``/setup`` are
-    blocked until setup is completed.
+    setup wizard itself can finish. Slash commands other than setup and
+    personal subscription/utility commands are blocked until setup is completed.
     """
     guild = interaction.guild
     if guild is None:
@@ -93,6 +149,10 @@ async def guild_interaction_gate(interaction: discord.Interaction) -> bool:
     if not is_slash:
         return True
 
+    qualified = _qualified_command_name(interaction)
+    if qualified is not None and qualified in SETUP_BYPASS_COMMANDS:
+        return True
+    # Also allow top-level ``setup`` when option walking fails.
     if _top_level_command_name(interaction) == "setup":
         return True
 

@@ -125,7 +125,8 @@ class UodCog(commands.Cog):
             return
 
         await interaction.response.defer(ephemeral=True)
-        if not await can_dm_user(user):
+        # Already chatting in a DM with the bot — no probe needed.
+        if interaction.guild is not None and not await can_dm_user(user):
             await interaction.followup.send(
                 "I can't DM you. Enable **Allow direct messages from server members** "
                 "in Discord Privacy Settings (for a server we share), then try again.",
@@ -139,7 +140,7 @@ class UodCog(commands.Cog):
             "Subscribed. When the Corps Uniform of the Day **changes from the "
             "first UOD of the day** (day starts 7:00 AM CT), I'll DM you. "
             "This applies across all servers that use CadetHelper. "
-            "Use `/uod subscribe false` to stop.",
+            "Use `/uod subscribe false` or `/subscriptions` to stop.",
             ephemeral=True,
         )
 

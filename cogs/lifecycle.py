@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 import storage
@@ -11,43 +12,81 @@ from config import AGGIE_MAROON, log
 from embeds import widen_embed
 from ephemeral_ttl import install_ephemeral_idle_dismiss
 
+# Published as a global application command so it appears in user DMs with the
+# bot. Guild sync omits this name to avoid listing it twice inside servers.
+# Other personal utilities (/help, /ping, …) stay guild-synced for instant
+# availability; subscription management in DMs goes through /subscriptions.
+DM_GLOBAL_COMMAND_NAMES = frozenset(
+    {
+        "subscriptions",
+    }
+)
+
+
+async def _sync_global_dm_commands(tree: app_commands.CommandTree) -> None:
+    """Publish only DM-safe personal commands as globals; restore the full tree."""
+    removed: list[object] = []
+    for cmd in list(tree.get_commands()):
+        if cmd.name in DM_GLOBAL_COMMAND_NAMES:
+            continue
+        removed_cmd = tree.remove_command(cmd.name)
+        if removed_cmd is not None:
+            removed.append(removed_cmd)
+
+    try:
+        synced = await tree.sync()
+        names = ", ".join(sorted(c.name for c in synced))
+        log.info(
+            "Synced %s global DM command(s): %s",
+            len(synced),
+            names or "(none)",
+        )
+    finally:
+        for cmd in removed:
+            tree.add_command(cmd)
+
+
+async def _sync_guild_commands(
+    tree: app_commands.CommandTree,
+    guild: discord.Guild,
+) -> None:
+    """Guild-sync all commands except those already published globally for DMs."""
+    tree.copy_global_to(guild=guild)
+    for name in DM_GLOBAL_COMMAND_NAMES:
+        tree.remove_command(name, guild=guild)
+    synced = await tree.sync(guild=guild)
+    names = ", ".join(sorted(c.name for c in synced))
+    log.info(
+        "Synced %s command(s) to guild %s (%s): %s",
+        len(synced),
+        guild.name,
+        guild.id,
+        names,
+    )
+
 
 async def sync_app_commands(
     bot: commands.Bot,
     *,
     guild: discord.Guild | None = None,
 ) -> None:
-    """Push slash commands to guilds only (instant). Clears globals to avoid duplicates."""
+    """Hybrid sync: personal commands global (DMs); everything else per-guild.
+
+    Global registration is required for slash commands to appear in DMs.
+    Those same names are omitted from guild sync so Discord does not list
+    each personal command twice inside servers. Guild-only commands stay
+    instant via per-guild sync.
+    """
+    tree = bot.tree
+
     if guild is not None:
-        bot.tree.copy_global_to(guild=guild)
-        synced = await bot.tree.sync(guild=guild)
-        names = ", ".join(sorted(c.name for c in synced))
-        log.info(
-            "Synced %s command(s) to guild %s (%s): %s",
-            len(synced),
-            guild.name,
-            guild.id,
-            names,
-        )
+        await _sync_guild_commands(tree, guild)
         return
 
-    # Dual global+guild registration makes every command appear twice in Discord.
-    # Keep guild sync only; wipe any previously published global commands.
-    if bot.application_id is not None:
-        await bot.http.bulk_upsert_global_commands(bot.application_id, [])
-        log.info("Cleared global application commands (guild sync only)")
+    await _sync_global_dm_commands(tree)
 
     for g in bot.guilds:
-        bot.tree.copy_global_to(guild=g)
-        synced = await bot.tree.sync(guild=g)
-        names = ", ".join(sorted(c.name for c in synced))
-        log.info(
-            "Synced %s command(s) to guild %s (%s): %s",
-            len(synced),
-            g.name,
-            g.id,
-            names,
-        )
+        await _sync_guild_commands(tree, g)
 
 
 class LifecycleCog(commands.Cog):
@@ -81,7 +120,7 @@ class LifecycleCog(commands.Cog):
             await self.bot.change_presence(
                 activity=discord.Activity(
                     type=discord.ActivityType.watching,
-                    name="/help",
+                    name="/subscriptions",
                 )
             )
         except discord.HTTPException:
@@ -124,8 +163,9 @@ class LifecycleCog(commands.Cog):
                     "Thanks for adding me!\n\n"
                     "An admin should run **`/setup`** and pick the channel where "
                     "Uniform of the Day alerts should be posted.\n\n"
-                    "CadetHelper will not respond to other commands until setup "
-                    "is finished.\n\n"
+                    "CadetHelper will not respond to other **server** commands until "
+                    "setup is finished. Personal DM subscriptions still work via "
+                    "**`/subscriptions`** (also in a DM with the bot).\n\n"
                     "Use **`/help`** after setup for a command list."
                 ),
                 color=AGGIE_MAROON,
