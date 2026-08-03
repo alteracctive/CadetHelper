@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Data — CadetHelper Admin{% endblock %}
+{% block content %}
+<h1>Data browser</h1>
+<p class="muted">Read-only view of stored JSON (summaries for large caches).</p>
+
+<nav class="data-nav">
+  <a class="{{ 'active' if selected == 'global' else '' }}" href="{{ url_for('data_browser', view='global') }}">global</a>
+  <a class="{{ 'active' if selected == 'subscribers' else '' }}" href="{{ url_for('data_browser', view='subscribers') }}">subscribers</a>
+  <a class="{{ 'active' if selected == 'bus_subscriptions' else '' }}" href="{{ url_for('data_browser', view='bus_subscriptions') }}">bus_subscriptions</a>
+  <a class="{{ 'active' if selected == 'bus_routes' else '' }}" href="{{ url_for('data_browser', view='bus_routes') }}">bus_routes</a>
+  <a class="{{ 'active' if selected == 'calendar' else '' }}" href="{{ url_for('data_browser', view='calendar') }}">calendar</a>
+  {% for gid in guild_ids %}
+  <a class="{{ 'active' if selected == 'guild:' ~ gid else '' }}" href="{{ url_for('data_browser', view='guild:' ~ gid) }}">guild {{ gid }}</a>
+  {% endfor %}
+  {% for gc in guild_calendars %}
+  <a class="{{ 'active' if selected == 'guild_cal:' ~ gc.guild_id else '' }}" href="{{ url_for('data_browser', view='guild_cal:' ~ gc.guild_id) }}">cal overlay {{ gc.guild_id }}</a>
+  {% endfor %}
+</nav>
+
+{% if guild_calendars and selected == 'calendar' %}
+<div class="panel">
+  <h2 style="margin-top:0">Guild calendar overlays</h2>
+  <ul>
+    {% for gc in guild_calendars %}
+    <li>
+      <a href="{{ url_for('data_browser', view='guild_cal:' ~ gc.guild_id) }}">{{ gc.guild_id }}</a>
+      — hidden {{ gc.hidden_count }}, overrides {{ gc.override_count }}, custom {{ gc.custom_count }}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if pretty %}
+<div class="panel">
+  <h2 style="margin-top:0">{{ title }}</h2>
+  <pre class="json">{{ pretty }}</pre>
+</div>
+{% endif %}
+{% endblock %}

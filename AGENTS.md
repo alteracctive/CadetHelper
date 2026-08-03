@@ -33,6 +33,9 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `cogs/polling.py` | UOD change poll + Central Time auto-post (UOD + weather) + weather threat loops + bus DM schedule poll |
 | `cogs/errors.py` | Shared Manage Server / Bot Admin checks and error replies |
 | `storage.py` | JSON persistence for per-guild channel config + last known UOD + weather state |
+| `admin_web.py` | Entry point for the local admin dashboard (separate process from the Discord bot) |
+| `admin_port.py` | Listen port for the admin dashboard (`ADMIN_PORT`; change here only) |
+| `admin_app/` | Flask app: password login, guild editors, data browser, quick cache actions |
 | `data/global.json` | Shared runtime state: `last_known_uod`, `last_weather_threat`, `first_uod_of_day` (gitignored) |
 | `data/calendar.json` | Cached Corps calendar months (gitignored). Created on first `/calendar` use |
 | `data/subscribers.json` | Global DM opt-ins: `uod` / `weather` lists of Discord user IDs (gitignored). Same file for both; subscription is per-user across all servers |
@@ -42,7 +45,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `data/bus_maps/` | Cached route-map PNGs (`<week>/<route>__<direction>.png`) for the current week (gitignored) |
 | `data/guild_calendars/<guild_id>.json` | Per-server calendar overlays: hidden Corps ids, title/emoji overrides, custom events (gitignored) |
 | `data/guilds/<guild_id>.json` | Per-server channel/schedule/toggle config (gitignored). Created automatically |
-| `.env` | `DISCORD_TOKEN` only (gitignored) |
+| `.env` | `DISCORD_TOKEN` (bot) and `ADMIN_PASSWORD` (local dashboard); optional `ADMIN_SESSION_SECRET` (gitignored) |
 | `requirements.txt` | Python deps |
 
 ### Data source (UOD)
@@ -160,9 +163,9 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 On `on_guild_join`, bot creates/refreshes the guild JSON (`guild_name`, defaults), syncs commands, and posts a short “run `/setup`” tip in the system channel (or first writable text channel). On `on_ready`, every joined guild’s `guild_name` is refreshed.
 
 Commands use **hybrid sync** on `on_ready` / `on_guild_join`:
-- **Global (DM):** `/subscriptions` — manage personal UOD/weather/bus DMs in a DM with the bot (global propagation can take up to ~1 hour after first publish; also appears in servers once propagated)
-- **Per guild:** all other commands via `tree.copy_global_to(guild=…)` then remove `/subscriptions` and `tree.sync(guild=…)` — avoids listing `/subscriptions` twice; keeps `/help` and the rest instant in servers
-A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup` and the personal bypass list above). DMs (`guild is None`) are never gated by setup.
+- **Global (DM context only):** `/subscriptions` — appears in a DM with the bot (global propagation can take up to ~1 hour the first time)
+- **Per guild (includes `/subscriptions` with guild context only):** all commands via `tree.copy_global_to(guild=…)` then `tree.sync(guild=…)` — `/subscriptions` shows **instantly** in servers; DM-only global context avoids listing it twice
+A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup` and the personal bypass list above). DMs (`guild is None`) are never gated by setup. **Only one bot process should run per Discord token** (local **or** Docker, not both); two instances can fight over command sync.
 
 ### Poll loop
 
@@ -240,9 +243,16 @@ A tree-level interaction gate enforces `interactions_enabled` and `setup_complet
 
 ```env
 DISCORD_TOKEN=...
+ADMIN_PASSWORD=...
+# optional:
+# ADMIN_SESSION_SECRET=...
 ```
 
 There is **no** `CHANNEL_ID` env var. Channels are chosen with `/setup` per server (default channel; optional UOD/weather overrides). No weather API key is required.
+
+The local admin dashboard (`python admin_web.py`) requires `ADMIN_PASSWORD`. It binds to `127.0.0.1` by default; set `ADMIN_BIND=0.0.0.0` when running in Docker so the published port works. The listen port is set in `admin_port.py` (`ADMIN_PORT`, default **8765** — keep `EXPOSE` / compose port mapping in sync). Optional `ADMIN_SESSION_SECRET` overrides the Flask session signing key (otherwise derived from `ADMIN_PASSWORD`). The dashboard reads/writes the same `data/` files via `storage.py` and does **not** talk to Discord.
+
+Docker Compose runs the bot and admin as separate services sharing `./data`. Still run **only one** Discord bot process per token (local **or** the `discord-bot` service, not both).
 
 ## Local run
 
@@ -250,8 +260,11 @@ There is **no** `CHANNEL_ID` env var. Channels are chosen with `/setup` per serv
 cd <repo>
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-# put token in .env
+# put DISCORD_TOKEN (and ADMIN_PASSWORD for the dashboard) in .env
 python bot.py
+# optional, separate terminal:
+python admin_web.py
+# open http://127.0.0.1:8765
 ```
 
 ## Rules for agents
@@ -272,6 +285,7 @@ python bot.py
 - Optional guild-scoped “announce on setup” test post
 - Hosted deployment (systemd / Docker) — still one process, many guilds
 - Weather role pings or weekday filters (guild-aware)
+- Admin dashboard: live Discord actions (force poll / announce) would need co-process IPC or running the web UI inside the bot process
 
 ## Out of scope / avoid
 

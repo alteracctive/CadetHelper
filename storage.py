@@ -311,6 +311,61 @@ def _load_all_guilds() -> dict[int, dict[str, Any]]:
     return result
 
 
+def list_guild_ids() -> list[int]:
+    """Return sorted Discord guild IDs that have a ``data/guilds/<id>.json`` file."""
+    return _iter_guild_ids()
+
+
+def get_guild_config(guild_id: int) -> dict[str, Any] | None:
+    """Return normalized guild config, or ``None`` if no guild file exists."""
+    raw = _load_guild_raw(guild_id)
+    if raw is None:
+        return None
+    return _normalize_guild_entry(raw)
+
+
+def get_global_state() -> dict[str, Any]:
+    """Return a shallow copy of ``data/global.json`` (admin / diagnostics)."""
+    return dict(_load_global())
+
+
+def list_calendar_month_summaries() -> list[dict[str, Any]]:
+    """Summaries of cached Corps calendar months (no full event payloads)."""
+    raw_months = _load_calendar().get("months")
+    if not isinstance(raw_months, dict):
+        return []
+    out: list[dict[str, Any]] = []
+    for key in sorted(raw_months.keys()):
+        entry = raw_months.get(key)
+        if not isinstance(entry, dict):
+            continue
+        events = entry.get("events")
+        event_count = len(events) if isinstance(events, list) else 0
+        retrieved_at = entry.get("retrieved_at")
+        out.append(
+            {
+                "key": str(key),
+                "retrieved_at": str(retrieved_at) if retrieved_at else None,
+                "event_count": event_count,
+            }
+        )
+    return out
+
+
+def list_guild_calendar_ids() -> list[int]:
+    """Guild IDs that have a ``data/guild_calendars/<id>.json`` overlay file."""
+    with _lock:
+        GUILD_CALENDARS_DIR.mkdir(parents=True, exist_ok=True)
+        ids: list[int] = []
+        for path in GUILD_CALENDARS_DIR.glob("*.json"):
+            try:
+                ids.append(int(path.stem))
+            except ValueError:
+                continue
+        ids.sort()
+        return ids
+
+
 def _default_guild_entry() -> dict[str, Any]:
     return {
         "guild_name": None,

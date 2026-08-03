@@ -1,4 +1,4 @@
-version: '3.8'
+version: "3.8"
 
 services:
   discord-bot:
@@ -7,3 +7,21 @@ services:
     restart: always
     env_file:
       - .env
+    volumes:
+      - ./data:/app/data
+
+  admin:
+    build: .
+    container_name: cadet-helper-admin
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Reachable via published port (local runs still default to 127.0.0.1).
+      ADMIN_BIND: "0.0.0.0"
+    ports:
+      # Keep in sync with admin_port.ADMIN_PORT
+      - "8765:8765"
+    volumes:
+      - ./data:/app/data
+    command: ["python", "admin_web.py"]

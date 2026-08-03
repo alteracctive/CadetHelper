@@ -17,6 +17,8 @@ class SubscriptionsCog(commands.Cog):
         name="subscriptions",
         description="Manage your personal UOD, weather, and bus DM subscriptions",
     )
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @app_commands.allowed_installs(guilds=True, users=True)
     async def subscriptions_command(self, interaction: discord.Interaction) -> None:
         view = SubscriptionsPanelView(user_id=interaction.user.id)
         await interaction.response.send_message(

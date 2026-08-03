@@ -1,16 +1,18 @@
 FROM python:3.11-slim
 
-# Set working directory inside container
 WORKDIR /app
 
-# Copy dependency definition
 COPY requirements.txt .
-
-# Install dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the rest of your bot code
+# Bot + admin dashboard share this image; pick entrypoint via CMD / compose.
 COPY . .
 
-# Run your main bot file (change bot.py if your entry point is main.py)
+# Runtime JSON (guilds, subscribers, caches). Mount a host volume over this.
+VOLUME ["/app/data"]
+
+# Admin dashboard listen port (must match admin_port.ADMIN_PORT).
+EXPOSE 8765
+
+# Default: Discord bot. For the dashboard: python admin_web.py
 CMD ["python", "bot.py"]

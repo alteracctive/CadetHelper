@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Login — CadetHelper Admin{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <h1>Admin login</h1>
+  <p class="muted">Local dashboard for CadetHelper data and guild config.</p>
+  <form method="post" action="{{ url_for('login_post') }}">
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <label>
+      Password
+      <input type="password" name="password" autofocus required>
+    </label>
+    <p style="margin-top:1rem">
+      <button type="submit">Sign in</button>
+    </p>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Actions — CadetHelper Admin{% endblock %}
+{% block content %}
+<h1>Quick actions</h1>
+<p class="muted">These update shared data files only. They do not talk to Discord or live-fetch APIs.</p>
+
+<div class="panel">
+  <h2 style="margin-top:0">Clear Aggie Spirit caches</h2>
+  <p class="muted">Same effect as <code>/bus_forced</code> cache wipe: routes, stop/path patterns, and map PNGs. Next bot bus use refills.</p>
+  <form method="post" action="{{ url_for('actions_clear_bus') }}" onsubmit="return confirm('Clear all bus route/stop/map caches?');">
+    <button type="submit" class="danger">Clear bus caches</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Invalidate calendar cache</h2>
+  <p class="muted">Same effect as <code>/calendar_forced</code>: marks all cached months stale. Next <code>/calendar</code> re-fetches from Tribe.</p>
+  <form method="post" action="{{ url_for('actions_invalidate_calendar') }}" onsubmit="return confirm('Mark all calendar months stale?');">
+    <button type="submit">Invalidate calendar months</button>
+  </form>
+</div>
+{% endblock %}
