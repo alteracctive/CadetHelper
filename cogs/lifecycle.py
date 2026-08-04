@@ -130,6 +130,10 @@ class LifecycleCog(commands.Cog):
         self.bot = bot
         # Tree-level gate for setup / interactions_enabled (idempotent re-assign).
         bot.tree.interaction_check = guild_interaction_gate
+        # on_ready can fire on every reconnect; re-syncing every time burns Discord
+        # rate limits and can make slash commands hang on "Sending message…".
+        self._commands_synced = False
+        self._started_marked = False
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
@@ -147,10 +151,14 @@ class LifecycleCog(commands.Cog):
                     guild.name,
                     guild.id,
                 )
-        try:
-            await sync_app_commands(self.bot)
-        except Exception:
-            log.exception("Failed to sync application commands")
+        if not self._commands_synced:
+            try:
+                await sync_app_commands(self.bot)
+                self._commands_synced = True
+            except Exception:
+                log.exception("Failed to sync application commands")
+        else:
+            log.info("Skipping application command sync (already done this process)")
 
         try:
             await self.bot.change_presence(
@@ -165,7 +173,9 @@ class LifecycleCog(commands.Cog):
         try:
             from admin_state import get_bot_profile, mark_bot_started
 
-            mark_bot_started()
+            if not self._started_marked:
+                mark_bot_started()
+                self._started_marked = True
             profile = get_bot_profile()
             description = profile.get("description") or ""
             if isinstance(description, str) and description.strip():

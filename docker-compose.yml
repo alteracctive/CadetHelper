@@ -7,6 +7,10 @@ services:
     restart: always
     env_file:
       - .env
+    # Public DNS helps when the mini PC / Docker bridge can't resolve Discord REST.
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     volumes:
       - ./data:/app/data
 
@@ -19,6 +23,9 @@ services:
     environment:
       # Reachable via published port (local runs still default to 127.0.0.1).
       ADMIN_BIND: "0.0.0.0"
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     ports:
       # Keep in sync with admin_port.ADMIN_PORT
       - "8765:8765"

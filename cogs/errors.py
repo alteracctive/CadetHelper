@@ -14,6 +14,11 @@ SETUP_REQUIRED_MSG = (
     "`/subscriptions` (also in a DM with the bot)."
 )
 
+INTERACTIONS_DISABLED_MSG = (
+    "CadetHelper interactions are disabled for this server "
+    "(`interactions_enabled` is off in the admin dashboard / guild JSON)."
+)
+
 # Slash commands that do not require guild setup (personal / always-available).
 SETUP_BYPASS_COMMANDS = frozenset(
     {
@@ -128,7 +133,7 @@ async def _reply_gate_message(interaction: discord.Interaction, message: str) ->
 
 
 async def guild_interaction_gate(interaction: discord.Interaction) -> bool:
-    """Tree-level gate: disabled guilds stay silent; unset servers need ``/setup``.
+    """Tree-level gate: disabled guilds get a short reply; unset servers need ``/setup``.
 
     Component/modal interactions are allowed when setup is incomplete so the
     setup wizard itself can finish. Slash commands other than setup and
@@ -139,7 +144,10 @@ async def guild_interaction_gate(interaction: discord.Interaction) -> bool:
         return True
 
     if not storage.is_interactions_enabled(guild.id):
-        # Developer kill-switch: do not acknowledge (no reply / no posts).
+        # Developer kill-switch: skip automation elsewhere; still ack slash so
+        # Discord does not hang on "Sending message…".
+        if interaction.type is discord.InteractionType.application_command:
+            await _reply_gate_message(interaction, INTERACTIONS_DISABLED_MSG)
         return False
 
     is_slash = interaction.type in (

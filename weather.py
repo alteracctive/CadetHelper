@@ -1053,6 +1053,31 @@ async def fetch_radar_map_gif(
         raise RuntimeError("No IEM HRRR forecast frames available for radar GIF")
 
     timed_radar = _expand_frames_to_interval(native, interval_seconds=interval_seconds)
+    # Pillow compose/quantize/GIF encode is CPU-heavy; keep the discord.py event
+    # loop free so slash commands can still ack within Discord's 3s window.
+    payload = await asyncio.to_thread(
+        _encode_radar_gif_bytes,
+        osm_crop,
+        timed_radar,
+        out_size,
+        WEATHER_MAP_GIF_FRAME_MS,
+    )
+    try:
+        from admin_state import save_radar_cache
+
+        save_radar_cache(payload)
+    except Exception:
+        log.exception("Failed to cache radar GIF for admin dashboard")
+    return payload
+
+
+def _encode_radar_gif_bytes(
+    osm_crop: Image.Image,
+    timed_radar: list[tuple[int, Image.Image]],
+    out_size: int,
+    frame_ms: int,
+) -> bytes:
+    """Compose OSM+radar frames and encode a GIF (run via ``asyncio.to_thread``)."""
     timed = [
         (
             unix_time,
@@ -1082,19 +1107,13 @@ async def fetch_radar_map_gif(
         format="GIF",
         save_all=True,
         append_images=gif_frames[1:],
-        duration=WEATHER_MAP_GIF_FRAME_MS,
+        duration=frame_ms,
         loop=0,
         optimize=False,
         disposal=2,
     )
-    payload = buf.getvalue()
-    try:
-        from admin_state import save_radar_cache
+    return buf.getvalue()
 
-        save_radar_cache(payload)
-    except Exception:
-        log.exception("Failed to cache radar GIF for admin dashboard")
-    return payload
 
 def _parse_retrieved_at(value: str | None) -> datetime | None:
     if not value:

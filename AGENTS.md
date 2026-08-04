@@ -112,7 +112,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 - Alert **channels are per guild** (`data/guilds/<guild_id>.json`). Leading meta fields (written first in the JSON):
   - `guild_name`: Discord server name; set/refreshed on `on_guild_join` and each `on_ready` (bot restart)
   - `setup_completed`: bool (default `false`; missing key treated as `true` only when `channel_id` is already set — grandfathered configs). Set to `true` when an admin finishes the `/setup` wizard (**Finish**). Until then, most slash commands reply asking to run setup first; automatic UOD/weather posts are skipped. Personal commands still work without setup: `/setup`, `/subscriptions`, `/help`, `/ping`, `/link`, `/uptime`, `/uod show|announce|subscribe`, `/weather show|subscribe`, `/bus eta|map|subscribe|unsubscribe`, `/calendar`
-  - `interactions_enabled`: bool (default `true`). Developer kill-switch in the guild JSON: when `false`, the bot does not run slash commands/components for that server and skips automatic posts until set back to `true`
+  - `interactions_enabled`: bool (default `true`). Developer kill-switch in the guild JSON: when `false`, slash commands get a short “disabled” reply (so Discord does not hang on “Sending message…”), component/autocomplete interactions are blocked, and automatic posts are skipped until set back to `true`
   - `channel_id`: default auto-message channel
   - `uod_channel_id`: optional UOD override (`null` → use `channel_id`)
   - `weather_channel_id`: optional weather override (`null` → use `channel_id`)
@@ -170,10 +170,10 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 
 On `on_guild_join`, bot creates/refreshes the guild JSON (`guild_name`, defaults), syncs commands, and posts a short “run `/setup`” tip in the system channel (or first writable text channel). On `on_ready`, every joined guild’s `guild_name` is refreshed.
 
-Commands use **hybrid sync** on `on_ready` / `on_guild_join`:
+Commands use **hybrid sync** on first `on_ready` / `on_guild_join` (not on every Discord reconnect — re-syncing each reconnect can rate-limit the REST API and leave slash commands stuck on “Sending message…”):
 - **Global (DM context only):** `/subscriptions` — appears in a DM with the bot (global propagation can take up to ~1 hour the first time)
 - **Per guild (includes `/subscriptions` with guild context only):** all commands via `tree.copy_global_to(guild=…)` then `tree.sync(guild=…)` — `/subscriptions` shows **instantly** in servers; DM-only global context avoids listing it twice
-A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup` and the personal bypass list above). DMs (`guild is None`) are never gated by setup. **Only one bot process should run per Discord token** (local **or** Docker, not both); two instances can fight over command sync.
+A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup` and the personal bypass list above). DMs (`guild is None`) are never gated by setup. **Only one bot process should run per Discord token** (local **or** Docker, not both); two instances can fight over gateway sessions and leave interactions unanswered.
 
 ### Poll loop
 
