@@ -1,12 +1,15 @@
 """Auto-dismiss guild ephemeral (“Only you can see this”) messages after idle time.
 
-DM messages are left alone. Any interaction with an ephemeral panel resets the timer.
+DM messages are left alone. Component/modal activity on an ephemeral panel
+resets the timer.
+
+Does **not** monkeypatch ``InteractionResponse`` / ``Webhook`` — those patches
+broke slash acks on discord.py 2.5+ (stuck on “Sending message…”).
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 import discord
 
@@ -77,74 +80,22 @@ def schedule_ephemeral_dismiss(
 
 
 async def arm_interaction_ephemeral(interaction: discord.Interaction) -> None:
-    """Fetch the interaction's original response and arm idle dismiss."""
+    """Fetch the interaction's original response and arm idle dismiss if ephemeral."""
     if interaction.guild is None:
         return
     try:
         message = await interaction.original_response()
     except (discord.HTTPException, discord.ClientException):
         return
-    # Caller only arms after ephemeral=True sends; don't require the flag bit.
-    schedule_ephemeral_dismiss(message, require_ephemeral_flag=False)
+    schedule_ephemeral_dismiss(message, require_ephemeral_flag=True)
 
 
 def install_ephemeral_idle_dismiss(bot: discord.Client) -> None:
-    """Patch interaction response/followup sends and refresh timers on activity."""
+    """Refresh ephemeral idle timers from component/modal activity."""
     global _installed
     if _installed:
         return
     _installed = True
-
-    original_send_message = discord.InteractionResponse.send_message
-    original_defer = discord.InteractionResponse.defer
-    original_webhook_send = discord.Webhook.send
-
-    async def send_message(
-        self: discord.InteractionResponse,
-        *args: Any,
-        ephemeral: bool = False,
-        **kwargs: Any,
-    ) -> Any:
-        result = await original_send_message(
-            self, *args, ephemeral=ephemeral, **kwargs
-        )
-        if ephemeral and self._parent.guild is not None:
-            asyncio.create_task(
-                arm_interaction_ephemeral(self._parent),
-                name="arm-ephemeral-send",
-            )
-        return result
-
-    async def defer(
-        self: discord.InteractionResponse,
-        *,
-        ephemeral: bool = False,
-        thinking: bool = False,
-    ) -> Any:
-        result = await original_defer(self, ephemeral=ephemeral, thinking=thinking)
-        if ephemeral and self._parent.guild is not None:
-            asyncio.create_task(
-                arm_interaction_ephemeral(self._parent),
-                name="arm-ephemeral-defer",
-            )
-        return result
-
-    async def webhook_send(
-        self: discord.Webhook,
-        *args: Any,
-        ephemeral: bool = False,
-        **kwargs: Any,
-    ) -> Any:
-        result = await original_webhook_send(
-            self, *args, ephemeral=ephemeral, **kwargs
-        )
-        if ephemeral and isinstance(result, discord.Message):
-            schedule_ephemeral_dismiss(result, require_ephemeral_flag=False)
-        return result
-
-    discord.InteractionResponse.send_message = send_message  # type: ignore[method-assign]
-    discord.InteractionResponse.defer = defer  # type: ignore[method-assign]
-    discord.Webhook.send = webhook_send  # type: ignore[method-assign]
 
     @bot.listen("on_interaction")
     async def _refresh_ephemeral_idle(interaction: discord.Interaction) -> None:
@@ -155,13 +106,12 @@ def install_ephemeral_idle_dismiss(bot: discord.Client) -> None:
             if message is not None and _is_ephemeral(message):
                 schedule_ephemeral_dismiss(message)
         elif interaction.type is discord.InteractionType.modal_submit:
-            # Modal flows usually edit the originating ephemeral panel.
             asyncio.create_task(
                 arm_interaction_ephemeral(interaction),
                 name="arm-ephemeral-modal",
             )
 
     log.info(
-        "Guild ephemeral idle dismiss installed (%ss)",
+        "Guild ephemeral idle dismiss installed (%ss, no response monkeypatch)",
         EPHEMERAL_IDLE_SECONDS,
     )

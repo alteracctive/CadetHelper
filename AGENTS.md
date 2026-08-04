@@ -171,8 +171,9 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 On `on_guild_join`, bot creates/refreshes the guild JSON (`guild_name`, defaults), syncs commands, and posts a short “run `/setup`” tip in the system channel (or first writable text channel). On `on_ready`, every joined guild’s `guild_name` is refreshed.
 
 Commands use **hybrid sync** on first `on_ready` / `on_guild_join` (not on every Discord reconnect — re-syncing each reconnect can rate-limit the REST API and leave slash commands stuck on “Sending message…”):
-- **Global (DM context only):** `/subscriptions` — appears in a DM with the bot (global propagation can take up to ~1 hour the first time)
-- **Per guild (includes `/subscriptions` with guild context only):** all commands via `tree.copy_global_to(guild=…)` then `tree.sync(guild=…)` — `/subscriptions` shows **instantly** in servers; DM-only global context avoids listing it twice
+- **Global (DM context):** `/subscriptions` only — so it appears in a DM with the bot (global propagation can take up to ~1 hour the first time)
+- **Per guild:** all commands (including `/subscriptions`) via `tree.copy_global_to(guild=…)` then `tree.sync(guild=…)` — instant in servers
+Do **not** toggle `allowed_contexts` at sync time or mark commands `allowed_installs(users=True)` unless deliberately building a user-installable app — those flags can make Discord show slash commands while the gateway bot never receives/acks them.
 A tree-level interaction gate enforces `interactions_enabled` and `setup_completed` (except `/setup` and the personal bypass list above). DMs (`guild is None`) are never gated by setup. **Only one bot process should run per Discord token** (local **or** Docker, not both); two instances can fight over gateway sessions and leave interactions unanswered.
 
 ### Poll loop

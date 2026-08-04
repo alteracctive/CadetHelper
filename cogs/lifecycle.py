@@ -12,9 +12,8 @@ from config import AGGIE_MAROON, log
 from embeds import widen_embed
 from ephemeral_ttl import install_ephemeral_idle_dismiss
 
-# Synced globally (DM context only) so it appears in DMs with the bot, and
-# also guild-synced (guild context only) so it appears instantly in servers
-# without waiting on Discord's slow global command cache.
+# Published globally so ``/subscriptions`` appears in DMs with the bot.
+# Also guild-synced below so it shows up instantly inside servers.
 DM_GLOBAL_COMMAND_NAMES = frozenset(
     {
         "subscriptions",
@@ -22,30 +21,8 @@ DM_GLOBAL_COMMAND_NAMES = frozenset(
 )
 
 
-def _set_command_contexts(
-    cmd: object | None,
-    *,
-    guilds: bool,
-    dms: bool,
-) -> None:
-    """Set Discord interaction contexts on a top-level app command."""
-    if cmd is None or not hasattr(cmd, "allowed_contexts"):
-        return
-    contexts = getattr(cmd, "allowed_contexts", None) or app_commands.AppCommandContext()
-    contexts.guild = guilds
-    contexts.dm_channel = dms
-    contexts.private_channel = dms
-    setattr(cmd, "allowed_contexts", contexts)
-    if hasattr(cmd, "guild_only"):
-        setattr(cmd, "guild_only", False)
-
-
 async def _sync_global_dm_commands(tree: app_commands.CommandTree) -> None:
-    """Publish DM-context personal commands as globals; restore the full tree.
-
-    Global ``/subscriptions`` is registered with guild context off so it does
-    not duplicate the guild-synced copy inside servers.
-    """
+    """Publish only DM personal commands as globals; restore the full tree."""
     removed: list[object] = []
     for cmd in list(tree.get_commands()):
         if cmd.name in DM_GLOBAL_COMMAND_NAMES:
@@ -53,9 +30,6 @@ async def _sync_global_dm_commands(tree: app_commands.CommandTree) -> None:
         removed_cmd = tree.remove_command(cmd.name)
         if removed_cmd is not None:
             removed.append(removed_cmd)
-
-    subs = tree.get_command("subscriptions")
-    _set_command_contexts(subs, guilds=False, dms=True)
 
     try:
         synced = await tree.sync()
@@ -68,30 +42,23 @@ async def _sync_global_dm_commands(tree: app_commands.CommandTree) -> None:
     finally:
         for cmd in removed:
             tree.add_command(cmd)
-        # Restore dual-context defaults on the in-memory command.
-        _set_command_contexts(tree.get_command("subscriptions"), guilds=True, dms=True)
 
 
 async def _sync_guild_commands(
     tree: app_commands.CommandTree,
     guild: discord.Guild,
 ) -> None:
-    """Guild-sync all commands, including ``/subscriptions`` (guild context)."""
-    subs = tree.get_command("subscriptions")
-    _set_command_contexts(subs, guilds=True, dms=False)
-    try:
-        tree.copy_global_to(guild=guild)
-        synced = await tree.sync(guild=guild)
-        names = ", ".join(sorted(c.name for c in synced))
-        log.info(
-            "Synced %s command(s) to guild %s (%s): %s",
-            len(synced),
-            guild.name,
-            guild.id,
-            names,
-        )
-    finally:
-        _set_command_contexts(subs, guilds=True, dms=True)
+    """Guild-sync the full command tree (instant in that server)."""
+    tree.copy_global_to(guild=guild)
+    synced = await tree.sync(guild=guild)
+    names = ", ".join(sorted(c.name for c in synced))
+    log.info(
+        "Synced %s command(s) to guild %s (%s): %s",
+        len(synced),
+        guild.name,
+        guild.id,
+        names,
+    )
 
 
 async def sync_app_commands(
@@ -99,10 +66,10 @@ async def sync_app_commands(
     *,
     guild: discord.Guild | None = None,
 ) -> None:
-    """Hybrid sync: ``/subscriptions`` for DMs (global) + all commands per-guild.
+    """Hybrid sync: ``/subscriptions`` global (DMs) + all commands per-guild.
 
-    Guild sync includes ``/subscriptions`` so it appears immediately in servers.
-    Global sync uses DM-only contexts so Discord does not list it twice in guilds.
+    Avoid mutating ``allowed_contexts`` / user-install flags at sync time — that
+    can leave Discord showing commands while the gateway never handles them.
     """
     tree = bot.tree
 
@@ -128,9 +95,8 @@ def _profile_activity_name() -> str:
 class LifecycleCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
-        # Tree-level gate for setup / interactions_enabled (idempotent re-assign).
         bot.tree.interaction_check = guild_interaction_gate
-        bot.tree.on_error = self.on_app_command_tree_error
+        bot.tree.error(self.on_app_command_tree_error)
         # on_ready can fire on every reconnect; re-syncing every time burns Discord
         # rate limits and can make slash commands hang on "Sending message…".
         self._commands_synced = False
@@ -147,7 +113,6 @@ class LifecycleCog(commands.Cog):
             if interaction.command is not None
             else "?"
         )
-        # Gate returns False after sending its own reply → CheckFailure; ignore.
         if isinstance(error, app_commands.CheckFailure) and interaction.response.is_done():
             log.info("Command /%s blocked by check (already acknowledged)", cmd)
             return
@@ -239,8 +204,8 @@ class LifecycleCog(commands.Cog):
         except OSError:
             log.exception("Failed to create guild file for %s", guild.id)
         try:
-            # Keep global DM command registered when joining a new guild.
-            await sync_app_commands(self.bot)
+            # Global DM commands already synced on ready; only publish this guild.
+            await sync_app_commands(self.bot, guild=guild)
         except Exception:
             log.exception("Failed to sync commands for guild %s", guild.id)
 

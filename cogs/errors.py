@@ -138,37 +138,46 @@ async def guild_interaction_gate(interaction: discord.Interaction) -> bool:
     Component/modal interactions are allowed when setup is incomplete so the
     setup wizard itself can finish. Slash commands other than setup and
     personal subscription/utility commands are blocked until setup is completed.
+
+    Important: returning ``False`` without acknowledging a slash command leaves
+    Discord stuck on “Sending message…”. Always ack application commands first.
     """
-    guild = interaction.guild
-    if guild is None:
-        return True
+    try:
+        guild = interaction.guild
+        if guild is None:
+            return True
 
-    if not storage.is_interactions_enabled(guild.id):
-        # Developer kill-switch: skip automation elsewhere; still ack slash so
-        # Discord does not hang on "Sending message…".
+        is_slash = interaction.type is discord.InteractionType.application_command
+        is_autocomplete = interaction.type is discord.InteractionType.autocomplete
+
+        if not storage.is_interactions_enabled(guild.id):
+            if is_slash:
+                await _reply_gate_message(interaction, INTERACTIONS_DISABLED_MSG)
+            return False
+
+        if not is_slash and not is_autocomplete:
+            return True
+
+        qualified = _qualified_command_name(interaction)
+        if qualified is not None and qualified in SETUP_BYPASS_COMMANDS:
+            return True
+        if _top_level_command_name(interaction) == "setup":
+            return True
+
+        if not storage.is_setup_completed(guild.id):
+            if is_slash:
+                await _reply_gate_message(interaction, SETUP_REQUIRED_MSG)
+            return False
+
+        return True
+    except Exception:
+        log.exception("guild_interaction_gate failed")
         if interaction.type is discord.InteractionType.application_command:
-            await _reply_gate_message(interaction, INTERACTIONS_DISABLED_MSG)
+            await _reply_gate_message(
+                interaction,
+                "CadetHelper hit an internal error checking this server. Try again.",
+            )
         return False
-
-    is_slash = interaction.type in (
-        discord.InteractionType.application_command,
-        discord.InteractionType.autocomplete,
-    )
-    if not is_slash:
-        return True
-
-    qualified = _qualified_command_name(interaction)
-    if qualified is not None and qualified in SETUP_BYPASS_COMMANDS:
-        return True
-    # Also allow top-level ``setup`` when option walking fails.
-    if _top_level_command_name(interaction) == "setup":
-        return True
-
-    if not storage.is_setup_completed(guild.id):
-        await _reply_gate_message(interaction, SETUP_REQUIRED_MSG)
-        return False
-
-    return True
 
 
 async def send_manage_guild_error(
