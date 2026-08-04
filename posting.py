@@ -163,6 +163,8 @@ async def send_uod_to_channel(
     *,
     retrieved_at: str | None = None,
     heading: str = "🪖 Uniform of the Day Update",
+    guild_id: int | None = None,
+    source: str = "user",
 ) -> bool:
     """Post a UOD embed to one channel. Returns True on success."""
     channel = await resolve_text_channel(channel_id)
@@ -176,6 +178,13 @@ async def send_uod_to_channel(
     )
     try:
         await channel.send(embed=embed)
+        from metrics import record
+
+        record(
+            "uod_channel",
+            source="automated" if source == "automated" else "user",
+            guild_id=guild_id,
+        )
         return True
     except discord.HTTPException:
         log.exception("Failed to send UOD to channel %s", channel_id)
@@ -189,8 +198,12 @@ async def send_uod_to_user(
     *,
     retrieved_at: str | None = None,
     heading: str = "🪖 Uniform of the Day Update",
+    source: str = "user",
 ) -> bool:
     """DM a UOD embed to one user. Returns True on success."""
+    if storage.is_dm_blocked(user_id):
+        log.info("UOD DM skipped (blocked) for user %s", user_id)
+        return False
     user = await resolve_user(user_id)
     if user is None:
         return False
@@ -202,6 +215,13 @@ async def send_uod_to_user(
     )
     try:
         await user.send(embed=embed)
+        from metrics import record
+
+        record(
+            "uod_dm",
+            source="automated" if source == "automated" else "user",
+            user_id=user_id,
+        )
         return True
     except discord.Forbidden:
         log.warning(
@@ -257,6 +277,8 @@ async def broadcast_uod(
             title,
             src,
             retrieved_at=retrieved_at,
+            guild_id=guild_id,
+            source="automated" if respect_sleeptime else "user",
         )
         if ok:
             sent += 1
@@ -286,6 +308,7 @@ async def broadcast_uod(
             title,
             src,
             retrieved_at=retrieved_at,
+            source="automated" if respect_sleeptime else "user",
         )
         if ok:
             dm_sent += 1
@@ -305,6 +328,8 @@ async def send_weather_to_channel(
     pop_max: int | None = None,
     pop_min: int | None = None,
     gif_bytes: bytes | None = None,
+    guild_id: int | None = None,
+    source: str = "user",
 ) -> bool:
     """Post a weather alert embed to one channel. Returns True on success."""
     channel = await resolve_text_channel(channel_id)
@@ -329,6 +354,13 @@ async def send_weather_to_channel(
             )
         else:
             await channel.send(embed=embed)
+        from metrics import record
+
+        record(
+            "weather_channel",
+            source="automated" if source == "automated" else "user",
+            guild_id=guild_id,
+        )
         return True
     except discord.HTTPException:
         log.exception("Failed to send weather alert to channel %s", channel_id)
@@ -346,8 +378,12 @@ async def send_weather_to_user(
     pop_max: int | None = None,
     pop_min: int | None = None,
     gif_bytes: bytes | None = None,
+    source: str = "user",
 ) -> bool:
     """DM a weather alert embed to one user. Returns True on success."""
+    if storage.is_dm_blocked(user_id):
+        log.info("Weather DM skipped (blocked) for user %s", user_id)
+        return False
     user = await resolve_user(user_id)
     if user is None:
         return False
@@ -368,6 +404,13 @@ async def send_weather_to_user(
             )
         else:
             await user.send(embed=embed)
+        from metrics import record
+
+        record(
+            "weather_dm",
+            source="automated" if source == "automated" else "user",
+            user_id=user_id,
+        )
         return True
     except discord.Forbidden:
         log.warning(
@@ -460,6 +503,8 @@ async def broadcast_weather(
             pop_max=pop_max,
             pop_min=pop_min,
             gif_bytes=gif_bytes,
+            guild_id=guild_id,
+            source="automated" if respect_sleeptime else "user",
         )
         if ok:
             sent += 1
@@ -487,6 +532,7 @@ async def broadcast_weather(
             pop_max=pop_max,
             pop_min=pop_min,
             gif_bytes=gif_bytes,
+            source="automated" if respect_sleeptime else "user",
         )
         if ok:
             dm_sent += 1
@@ -509,11 +555,15 @@ async def send_bus_to_user(
     stop_code: str,
     departures: list[BusDeparture],
     retrieved_at: str | None = None,
+    source: str = "automated",
 ) -> bool:
     """DM a bus ETA embed to one user. Returns True on success.
 
     Closed DMs remove **all** bus subscriptions for that user.
     """
+    if storage.is_dm_blocked(user_id):
+        log.info("Bus DM skipped (blocked) for user %s", user_id)
+        return False
     user = await resolve_user(user_id)
     if user is None:
         return False
@@ -535,6 +585,13 @@ async def send_bus_to_user(
     )
     try:
         await user.send(embed=embed)
+        from metrics import record
+
+        record(
+            "bus_dm",
+            source="automated" if source == "automated" else "user",
+            user_id=user_id,
+        )
         return True
     except discord.Forbidden:
         log.warning(

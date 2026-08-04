@@ -70,7 +70,7 @@ def _empty_calendar() -> dict[str, Any]:
 
 
 def _empty_subscribers() -> dict[str, Any]:
-    return {"uod": [], "weather": []}
+    return {"uod": [], "weather": [], "blocked": []}
 
 
 def _empty_bus_subscriptions() -> dict[str, Any]:
@@ -249,6 +249,7 @@ def _load_subscribers() -> dict[str, Any]:
             data = _empty_subscribers()
         data["uod"] = _parse_user_id_list(data.get("uod"))
         data["weather"] = _parse_user_id_list(data.get("weather"))
+        data["blocked"] = _parse_user_id_list(data.get("blocked"))
         if not SUBSCRIBERS_PATH.exists():
             _atomic_write(SUBSCRIBERS_PATH, data)
         return data
@@ -259,6 +260,7 @@ def _save_subscribers(data: dict[str, Any]) -> None:
         payload = {
             "uod": _parse_user_id_list(data.get("uod")),
             "weather": _parse_user_id_list(data.get("weather")),
+            "blocked": _parse_user_id_list(data.get("blocked")),
         }
         _atomic_write(SUBSCRIBERS_PATH, payload)
 
@@ -1558,6 +1560,63 @@ def set_weather_subscriber(user_id: int, enabled: bool) -> bool:
     data["weather"] = users
     _save_subscribers(data)
     return True
+
+
+def is_dm_blocked(user_id: int) -> bool:
+    """Return True if admin blocked all bot DMs to this user."""
+    return int(user_id) in _load_subscribers().get("blocked", [])
+
+
+def iter_blocked_subscribers() -> list[int]:
+    return list(_load_subscribers().get("blocked", []))
+
+
+def set_dm_blocked(user_id: int, blocked: bool) -> bool:
+    """Block or unblock DMs for a user. Returns True if the list changed."""
+    uid = int(user_id)
+    data = _load_subscribers()
+    blocked_ids: list[int] = list(data.get("blocked") or [])
+    if blocked:
+        if uid in blocked_ids:
+            return False
+        blocked_ids.append(uid)
+    else:
+        if uid not in blocked_ids:
+            return False
+        blocked_ids = [u for u in blocked_ids if u != uid]
+    data["blocked"] = blocked_ids
+    _save_subscribers(data)
+    return True
+
+
+def list_subscriber_profiles() -> list[dict[str, Any]]:
+    """Unified subscriber rows for the admin UI (UOD / weather / bus)."""
+    uod = set(iter_uod_subscribers())
+    weather = set(iter_weather_subscribers())
+    blocked = set(iter_blocked_subscribers())
+    bus_by_user: dict[int, int] = {}
+    for sub in iter_bus_subscriptions():
+        uid = int(sub["user_id"])
+        bus_by_user[uid] = bus_by_user.get(uid, 0) + 1
+    ids = sorted(uod | weather | set(bus_by_user) | blocked)
+    rows: list[dict[str, Any]] = []
+    for uid in ids:
+        rows.append(
+            {
+                "user_id": uid,
+                "uod": uid in uod,
+                "weather": uid in weather,
+                "bus_count": bus_by_user.get(uid, 0),
+                "blocked": uid in blocked,
+            }
+        )
+    return rows
+
+
+def get_subscriber_profile(user_id: int) -> dict[str, Any] | None:
+    uid = int(user_id)
+    rows = {r["user_id"]: r for r in list_subscriber_profiles()}
+    return rows.get(uid)
 
 
 def _load_bus_subscriptions() -> dict[str, Any]:

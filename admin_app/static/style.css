@@ -60,10 +60,70 @@ a {
   opacity: 0.9;
 }
 
-.nav a:hover {
-  opacity: 1;
+.nav a.active {
   text-decoration: underline;
+  font-weight: 600;
+  opacity: 1;
 }
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+@media (max-width: 800px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.uod-thumb {
+  max-width: 220px;
+  height: auto;
+  border: 1px solid var(--border);
+}
+
+.radar-gif {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  margin-top: 0.5rem;
+}
+
+.log-pane {
+  height: 420px;
+  overflow: auto;
+  background: #1f1a17;
+  color: #f2ebe4;
+  padding: 0.75rem;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+}
+
+.tree {
+  list-style: none;
+  padding-left: 0.85rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.tree ul {
+  list-style: none;
+  padding-left: 1rem;
+}
+
+textarea {
+  font: inherit;
+  width: 100%;
+  max-width: 520px;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+
 
 .nav form {
   display: inline;

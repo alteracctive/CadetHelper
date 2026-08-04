@@ -1087,7 +1087,14 @@ async def fetch_radar_map_gif(
         optimize=False,
         disposal=2,
     )
-    return buf.getvalue()
+    payload = buf.getvalue()
+    try:
+        from admin_state import save_radar_cache
+
+        save_radar_cache(payload)
+    except Exception:
+        log.exception("Failed to cache radar GIF for admin dashboard")
+    return payload
 
 def _parse_retrieved_at(value: str | None) -> datetime | None:
     if not value:

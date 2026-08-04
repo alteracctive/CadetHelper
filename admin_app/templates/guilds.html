@@ -1,43 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Overview — CadetHelper Admin{% endblock %}
+{% block title %}Guilds — CadetHelper Admin{% endblock %}
 {% block content %}
-<h1>Overview</h1>
-
-<div class="chips">
-  <div class="chip">
-    <span class="label">Last UOD</span>
-    <span class="value">{{ uod.title if uod else "—" }}</span>
-  </div>
-  <div class="chip">
-    <span class="label">First UOD of day</span>
-    <span class="value">{{ first_uod.title if first_uod else "—" }}</span>
-  </div>
-  <div class="chip">
-    <span class="label">Weather threat</span>
-    <span class="value">
-      {% if threat and threat.active %}
-        Active ({{ (threat.kinds or [])|join(", ") or "?" }})
-      {% else %}
-        Clear
-      {% endif %}
-    </span>
-  </div>
-  <div class="chip">
-    <span class="label">UOD DM subs</span>
-    <span class="value">{{ uod_sub_count }}</span>
-  </div>
-  <div class="chip">
-    <span class="label">Weather DM subs</span>
-    <span class="value">{{ weather_sub_count }}</span>
-  </div>
-  <div class="chip">
-    <span class="label">Bus schedules</span>
-    <span class="value">{{ bus_sub_count }}</span>
-  </div>
-</div>
-
+<h1>Guild</h1>
 <div class="panel">
-  <h2 style="margin-top:0">Guilds</h2>
   {% if not guilds %}
   <p class="muted">No guild config files yet.</p>
   {% else %}

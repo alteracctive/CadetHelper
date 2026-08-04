@@ -30,15 +30,23 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `cogs/calendar_cmds.py` | `/calendar`, `/calendar_forced`, `/calendar_admin` |
 | `cogs/utility.py` | `/ping`, `/link`, `/uptime` |
 | `cogs/lifecycle.py` | `on_ready` / guild join-remove, hybrid slash-command sync (DM globals + guild) |
-| `cogs/polling.py` | UOD change poll + Central Time auto-post (UOD + weather) + weather threat loops + bus DM schedule poll |
+| `cogs/polling.py` | UOD change poll + Central Time auto-post (UOD + weather) + weather threat loops + bus DM schedule poll + admin command queue (~5s) |
 | `cogs/errors.py` | Shared Manage Server / Bot Admin checks and error replies |
 | `storage.py` | JSON persistence for per-guild channel config + last known UOD + weather state |
+| `metrics.py` | Append-only action metrics (`data/metrics.jsonl`) for admin usage graphs |
+| `admin_state.py` | Bot profile, admin command queue, radar GIF cache, log paths, data tree helper |
 | `admin_web.py` | Entry point for the local admin dashboard (separate process from the Discord bot) |
 | `admin_port.py` | Listen port for the admin dashboard (`ADMIN_PORT`; change here only) |
-| `admin_app/` | Flask app: password login, guild editors, data browser, quick cache actions |
+| `admin_app/` | Flask UI tabs: Dashboard / Guild / Subscriber / Data / Actions / Logs |
 | `data/global.json` | Shared runtime state: `last_known_uod`, `last_weather_threat`, `first_uod_of_day` (gitignored) |
 | `data/calendar.json` | Cached Corps calendar months (gitignored). Created on first `/calendar` use |
-| `data/subscribers.json` | Global DM opt-ins: `uod` / `weather` lists of Discord user IDs (gitignored). Same file for both; subscription is per-user across all servers |
+| `data/subscribers.json` | Global DM opt-ins: `uod` / `weather` user id lists + optional `blocked` list (gitignored) |
+| `data/metrics.jsonl` | Successful bot action events for usage graphs (gitignored) |
+| `data/bot_profile.json` | Persisted Watching activity name, application description, bot `started_at` (gitignored) |
+| `data/admin_commands.json` | Pending/result queue from admin UI → bot process (gitignored) |
+| `data/cache/radar.gif` | Last campus HRRR radar GIF for the admin Dashboard (gitignored) |
+| `data/logs/bot.log` | Rotating Discord bot log (gitignored) |
+| `data/logs/admin.log` | Rotating admin dashboard log (gitignored) |
 | `data/bus_subscriptions.json` | Global Aggie Spirit DM schedules (gitignored): route/direction/stop + weekdays + CT time per user |
 | `data/bus_routes.json` | Cached Aggie Spirit route list for the current week (gitignored); cleared Monday 07:00 CT, refilled on next `/bus subscribe` |
 | `data/bus_patterns.json` | Cached per-route stops + path geometry for the current week (gitignored); lazy-filled the first time a user opens that route’s stops |
@@ -99,7 +107,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 - Operational day starts at **7:00 AM CT** (`POLLING_DAY_START_HOUR`). `first_uod_of_day` in `data/global.json` is `{ "src", "title", "day_key": "YYYY-MM-DD", "retrieved_at" }` — the first successful UOD fetch after 7 AM for that day. Times before 7 AM belong to the previous `day_key`.
 - Corps calendar months are **global**. `data/calendar.json` holds `months` mapping `"YYYY-MM"` → `{ "retrieved_at": "<ISO-8601 UTC>", "events": [ { "id", "title", "url", "all_day", "start_date", "end_date" }, ... ] }` with a 4-day TTL (`CALENDAR_CACHE_DAYS`). Legacy `calendar_months` inside `global.json` is migrated into this file on first access.
 - Weather threat is **global** (one campus). `last_weather_threat` in `data/global.json` is `{ "active": bool, "kinds": ["rain"|"thunder"], "summary": str, "retrieved_at": "<ISO-8601 UTC>", "notified_guild_ids": [guild_id, ...], "notified_user_ids": [user_id, ...] }`. `notified_guild_ids` / `notified_user_ids` track which guilds and DM subscribers already got an automatic alert for the current threat episode (cleared on clear or new onset).
-- DM subscriptions are **global per user** (not per guild). `data/subscribers.json` is `{ "uod": [user_id, ...], "weather": [user_id, ...] }`. `/uod subscribe` / `/weather subscribe` update this file; interacting on multiple servers uses the same lists. Bus ETA schedules live separately in `data/bus_subscriptions.json` (multiple per user).
+- DM subscriptions are **global per user** (not per guild). `data/subscribers.json` is `{ "uod": [user_id, ...], "weather": [user_id, ...], "blocked": [user_id, ...] }`. `/uod subscribe` / `/weather subscribe` update this file; interacting on multiple servers uses the same lists. Users in `blocked` receive **no** UOD/weather/bus DMs (admin dashboard toggle). Bus ETA schedules live separately in `data/bus_subscriptions.json` (multiple per user).
 - Legacy `data/config.json` (all guilds in one file) is migrated on first access into `global.json` + `guilds/<id>.json`, then renamed to `config.json.bak`.
 - Alert **channels are per guild** (`data/guilds/<guild_id>.json`). Leading meta fields (written first in the JSON):
   - `guild_name`: Discord server name; set/refreshed on `on_guild_join` and each `on_ready` (bot restart)
@@ -250,7 +258,11 @@ ADMIN_PASSWORD=...
 
 There is **no** `CHANNEL_ID` env var. Channels are chosen with `/setup` per server (default channel; optional UOD/weather overrides). No weather API key is required.
 
-The local admin dashboard (`python admin_web.py`) requires `ADMIN_PASSWORD`. It binds to `127.0.0.1` by default; set `ADMIN_BIND=0.0.0.0` when running in Docker so the published port works. The listen port is set in `admin_port.py` (`ADMIN_PORT`, default **8765** — keep `EXPOSE` / compose port mapping in sync). Optional `ADMIN_SESSION_SECRET` overrides the Flask session signing key (otherwise derived from `ADMIN_PASSWORD`). The dashboard reads/writes the same `data/` files via `storage.py` and does **not** talk to Discord.
+The local admin dashboard (`python admin_web.py`) requires `ADMIN_PASSWORD`. It binds to `127.0.0.1` by default; set `ADMIN_BIND=0.0.0.0` when running in Docker so the published port works. The listen port is set in `admin_port.py` (`ADMIN_PORT`, default **8765** — keep `EXPOSE` / compose port mapping in sync). Optional `ADMIN_SESSION_SECRET` overrides the Flask session signing key (otherwise derived from `ADMIN_PASSWORD`).
+
+Tabs: **Dashboard** (uptime, UOD/weather, usage graph), **Guild** (list + editors + per-guild usage), **Subscriber** (list + block DMs + per-user usage), **Data** (`data/` tree browser), **Actions** (cache clears, forced UOD, Watching activity, bot description, radar refresh), **Logs** (live bot + website logs via SSE).
+
+The dashboard shares `data/` with the bot. Discord-facing Actions enqueue into `data/admin_commands.json`; `PollingCog.check_admin_commands` (every 5s) applies them. Usage graphs read `data/metrics.jsonl` (successful channel/DM sends tagged `automated` vs `user`). Radar GIF on Dashboard is `data/cache/radar.gif` (written whenever `fetch_radar_map_gif` succeeds).
 
 Docker Compose runs the bot and admin as separate services sharing `./data`. Still run **only one** Discord bot process per token (local **or** the `discord-bot` service, not both).
 
@@ -283,9 +295,9 @@ python admin_web.py
 
 - New Corps features → add a cog under `cogs/` (keep slash commands guild-aware)
 - Optional guild-scoped “announce on setup” test post
-- Hosted deployment (systemd / Docker) — still one process, many guilds
+- Hosted deployment (systemd / Docker) — still one Discord bot process, many guilds; admin UI is a second process
 - Weather role pings or weekday filters (guild-aware)
-- Admin dashboard: live Discord actions (force poll / announce) would need co-process IPC or running the web UI inside the bot process
+- Richer admin metrics (slash-command counts beyond successful posts)
 
 ## Out of scope / avoid
 

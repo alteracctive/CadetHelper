@@ -1,22 +1,72 @@
 {% extends "base.html" %}
 {% block title %}Actions — CadetHelper Admin{% endblock %}
 {% block content %}
-<h1>Quick actions</h1>
-<p class="muted">These update shared data files only. They do not talk to Discord or live-fetch APIs.</p>
+<h1>Actions</h1>
+<p class="muted">Cache actions apply immediately. Discord actions are queued for the running bot (~5s).</p>
 
 <div class="panel">
   <h2 style="margin-top:0">Clear Aggie Spirit caches</h2>
-  <p class="muted">Same effect as <code>/bus_forced</code> cache wipe: routes, stop/path patterns, and map PNGs. Next bot bus use refills.</p>
-  <form method="post" action="{{ url_for('actions_clear_bus') }}" onsubmit="return confirm('Clear all bus route/stop/map caches?');">
+  <form method="post" action="{{ url_for('actions_clear_bus') }}" onsubmit="return confirm('Clear all bus caches?');">
     <button type="submit" class="danger">Clear bus caches</button>
   </form>
 </div>
 
 <div class="panel">
   <h2 style="margin-top:0">Invalidate calendar cache</h2>
-  <p class="muted">Same effect as <code>/calendar_forced</code>: marks all cached months stale. Next <code>/calendar</code> re-fetches from Tribe.</p>
   <form method="post" action="{{ url_for('actions_invalidate_calendar') }}" onsubmit="return confirm('Mark all calendar months stale?');">
     <button type="submit">Invalidate calendar months</button>
   </form>
 </div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Forced UOD update</h2>
+  <p class="muted">Live-fetch WordPress UOD, update storage, and fan-out if the image URL changed (same idea as <code>/uod_forced</code>).</p>
+  <form method="post" action="{{ url_for('actions_force_uod') }}">
+    <button type="submit">Force UOD update</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Refresh radar GIF</h2>
+  <p class="muted">Ask the bot to rebuild the campus HRRR GIF used on the Dashboard.</p>
+  <form method="post" action="{{ url_for('actions_refresh_radar') }}">
+    <button type="submit">Refresh radar</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Bot activity (Watching …)</h2>
+  <form method="post" action="{{ url_for('actions_activity') }}">
+    <label>
+      Activity name
+      <input type="text" name="activity_name" value="{{ profile.activity_name }}" maxlength="128" required>
+    </label>
+    <p><button type="submit">Update activity</button></p>
+  </form>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Bot description</h2>
+  <form method="post" action="{{ url_for('actions_description') }}">
+    <label>
+      Application description
+      <textarea name="description" rows="4" maxlength="400">{{ profile.description }}</textarea>
+    </label>
+    <p><button type="submit">Update description</button></p>
+  </form>
+</div>
+
+{% if results %}
+<div class="panel">
+  <h2 style="margin-top:0">Recent bot command results</h2>
+  <ul>
+    {% for r in results|reverse %}
+    <li class="muted">
+      <span class="badge {{ 'on' if r.ok else 'off' }}">{{ "ok" if r.ok else "fail" }}</span>
+      {{ r.id }} · {{ r.message }} · {{ r.finished_at }}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
 {% endblock %}

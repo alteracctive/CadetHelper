@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Logs — CadetHelper Admin{% endblock %}
+{% block content %}
+<h1>Logs</h1>
+<p class="muted">Live tails of bot and website activity (updates over SSE).</p>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2 style="margin-top:0">Bot activity</h2>
+    <pre id="log-bot" class="log-pane" data-source="bot">{{ bot_tail }}</pre>
+  </div>
+  <div class="panel">
+    <h2 style="margin-top:0">Website activity</h2>
+    <pre id="log-admin" class="log-pane" data-source="admin">{{ admin_tail }}</pre>
+  </div>
+</div>
+{% endblock %}

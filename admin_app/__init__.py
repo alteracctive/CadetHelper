@@ -3,27 +3,53 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import os
+import time
 from functools import wraps
 from typing import Any, Callable, TypeVar
 
 from flask import (
     Flask,
+    Response,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
+    send_file,
     session,
+    stream_with_context,
     url_for,
 )
 
 import storage
+from admin_state import (
+    ADMIN_LOG_PATH,
+    BOT_LOG_PATH,
+    RADAR_CACHE_PATH,
+    bot_uptime_seconds,
+    enqueue_admin_command,
+    format_uptime,
+    get_admin_command_results,
+    get_bot_profile,
+    list_data_tree,
+    radar_cache_meta,
+    read_log_tail,
+    save_bot_profile,
+)
+from config import configure_admin_file_logging
+from metrics import usage_buckets
 from storage import WEEKDAY_NAMES
 
 F = TypeVar("F", bound=Callable[..., Any])
+admin_log = logging.getLogger("cadethelper.admin")
 
 
 def create_app() -> Flask:
+    configure_admin_file_logging()
+
     password = (os.getenv("ADMIN_PASSWORD") or "").strip()
     if not password:
         raise SystemExit(
@@ -40,7 +66,10 @@ def create_app() -> Flask:
 
     @app.context_processor
     def _inject_globals() -> dict[str, Any]:
-        return {"weekday_names": WEEKDAY_NAMES}
+        return {
+            "weekday_names": WEEKDAY_NAMES,
+            "nav_tab": None,
+        }
 
     def login_required(view: F) -> F:
         @wraps(view)
@@ -51,10 +80,13 @@ def create_app() -> Flask:
 
         return wrapped  # type: ignore[return-value]
 
+    def _log(msg: str, *args: Any) -> None:
+        admin_log.info(msg, *args)
+
     @app.get("/login")
     def login():
         if session.get("admin_ok"):
-            return redirect(url_for("overview"))
+            return redirect(url_for("dashboard"))
         return render_template("login.html", next=request.args.get("next") or "")
 
     @app.post("/login")
@@ -64,41 +96,60 @@ def create_app() -> Flask:
         if submitted and submitted == app.config["ADMIN_PASSWORD"]:
             session["admin_ok"] = True
             session.permanent = True
+            _log("Admin login ok")
             if not nxt.startswith("/") or nxt.startswith("//"):
-                nxt = url_for("overview")
+                nxt = url_for("dashboard")
             return redirect(nxt)
+        _log("Admin login failed")
         flash("Incorrect password.", "error")
         return render_template("login.html", next=nxt), 401
 
     @app.post("/logout")
     @login_required
     def logout():
+        _log("Admin logout")
         session.clear()
         return redirect(url_for("login"))
 
     @app.get("/")
     @login_required
-    def overview():
-        guilds: list[dict[str, Any]] = []
+    def dashboard():
+        uod = storage.get_last_uod()
+        first_uod = storage.get_first_uod_of_day()
+        threat = storage.get_last_weather_threat()
+        radar = radar_cache_meta()
+        usage = usage_buckets()
+        return render_template(
+            "dashboard.html",
+            nav_tab="dashboard",
+            uptime=format_uptime(bot_uptime_seconds()),
+            uod=uod,
+            first_uod=first_uod,
+            threat=threat,
+            radar=radar,
+            guild_count=len(storage.list_guild_ids()),
+            subscriber_count=len(storage.list_subscriber_profiles()),
+            usage_json=json.dumps(usage),
+        )
+
+    @app.get("/media/radar.gif")
+    @login_required
+    def radar_gif():
+        if not RADAR_CACHE_PATH.exists():
+            flash("No radar GIF cached yet. Use Actions → Refresh radar, or wait for a weather post.", "error")
+            return redirect(url_for("dashboard"))
+        return send_file(RADAR_CACHE_PATH, mimetype="image/gif")
+
+    @app.get("/guilds")
+    @login_required
+    def guilds():
+        rows: list[dict[str, Any]] = []
         for gid in storage.list_guild_ids():
             cfg = storage.get_guild_config(gid)
             if cfg is None:
                 continue
-            guilds.append({"guild_id": gid, **cfg})
-
-        uod = storage.get_last_uod()
-        threat = storage.get_last_weather_threat()
-        first_uod = storage.get_first_uod_of_day()
-        return render_template(
-            "overview.html",
-            guilds=guilds,
-            uod=uod,
-            first_uod=first_uod,
-            threat=threat,
-            uod_sub_count=len(storage.iter_uod_subscribers()),
-            weather_sub_count=len(storage.iter_weather_subscribers()),
-            bus_sub_count=len(storage.iter_bus_subscriptions()),
-        )
+            rows.append({"guild_id": gid, **cfg})
+        return render_template("guilds.html", nav_tab="guilds", guilds=rows)
 
     @app.get("/guilds/<int:guild_id>")
     @login_required
@@ -106,11 +157,14 @@ def create_app() -> Flask:
         cfg = storage.get_guild_config(guild_id)
         if cfg is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
+        usage = usage_buckets(guild_id=guild_id)
         return render_template(
-            "guild.html",
+            "guild_detail.html",
+            nav_tab="guilds",
             guild_id=guild_id,
             guild=cfg,
+            usage_json=json.dumps(usage),
         )
 
     @app.post("/guilds/<int:guild_id>/toggles")
@@ -118,7 +172,7 @@ def create_app() -> Flask:
     def guild_toggles(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         storage.set_interactions_enabled(
             guild_id, request.form.get("interactions_enabled") == "on"
         )
@@ -131,6 +185,7 @@ def create_app() -> Flask:
         storage.set_weather_enabled(
             guild_id, request.form.get("weather_enabled") == "on"
         )
+        _log("Updated guild %s toggles", guild_id)
         flash("Toggles saved.", "ok")
         return redirect(url_for("guild_detail", guild_id=guild_id))
 
@@ -139,7 +194,7 @@ def create_app() -> Flask:
     def guild_channels(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         try:
             default_raw = (request.form.get("channel_id") or "").strip()
             if default_raw:
@@ -153,6 +208,7 @@ def create_app() -> Flask:
         except (TypeError, ValueError):
             flash("Channel IDs must be integers (or blank to clear overrides).", "error")
             return redirect(url_for("guild_detail", guild_id=guild_id))
+        _log("Updated guild %s channels", guild_id)
         flash("Channels saved.", "ok")
         return redirect(url_for("guild_detail", guild_id=guild_id))
 
@@ -161,7 +217,7 @@ def create_app() -> Flask:
     def guild_daily(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         kind = (request.form.get("kind") or "uod").strip()
         days = _form_weekdays(request.form.getlist("days"))
         if kind == "weather":
@@ -177,7 +233,7 @@ def create_app() -> Flask:
     def guild_schedule_add(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         kind = (request.form.get("kind") or "uod").strip()
         try:
             weekday = int(request.form.get("weekday", ""))
@@ -203,7 +259,7 @@ def create_app() -> Flask:
     def guild_schedule_remove(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         kind = (request.form.get("kind") or "uod").strip()
         try:
             weekday = int(request.form.get("weekday", ""))
@@ -216,7 +272,10 @@ def create_app() -> Flask:
             ok = storage.remove_weather_auto_schedule(guild_id, weekday, hour, minute)
         else:
             ok = storage.remove_auto_schedule(guild_id, weekday, hour, minute)
-        flash("Schedule removed." if ok else "Schedule not found.", "ok" if ok else "error")
+        flash(
+            "Schedule removed." if ok else "Schedule not found.",
+            "ok" if ok else "error",
+        )
         return redirect(url_for("guild_detail", guild_id=guild_id))
 
     @app.post("/guilds/<int:guild_id>/sleeptime/add")
@@ -224,7 +283,7 @@ def create_app() -> Flask:
     def guild_sleeptime_add(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         try:
             start_hour = int(request.form.get("start_hour", ""))
             start_minute = int(request.form.get("start_minute", "0"))
@@ -233,9 +292,7 @@ def create_app() -> Flask:
         except (TypeError, ValueError):
             flash("Invalid sleeptime values.", "error")
             return redirect(url_for("guild_detail", guild_id=guild_id))
-        days = _form_weekdays(request.form.getlist("days"))
-        if not days:
-            days = list(range(7))
+        days = _form_weekdays(request.form.getlist("days")) or list(range(7))
         try:
             ok = storage.add_sleeptime_period(
                 guild_id,
@@ -259,13 +316,15 @@ def create_app() -> Flask:
     def guild_sleeptime_remove(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         try:
             start_hour = int(request.form.get("start_hour", ""))
             start_minute = int(request.form.get("start_minute", ""))
             end_hour = int(request.form.get("end_hour", ""))
             end_minute = int(request.form.get("end_minute", ""))
-            days = [int(d) for d in request.form.get("days", "").split(",") if d.strip()]
+            days = [
+                int(d) for d in request.form.get("days", "").split(",") if d.strip()
+            ]
         except (TypeError, ValueError):
             flash("Invalid sleeptime values.", "error")
             return redirect(url_for("guild_detail", guild_id=guild_id))
@@ -288,14 +347,17 @@ def create_app() -> Flask:
     def guild_admin_add(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         try:
             user_id = int((request.form.get("user_id") or "").strip())
         except (TypeError, ValueError):
             flash("User ID must be an integer.", "error")
             return redirect(url_for("guild_detail", guild_id=guild_id))
         ok = storage.add_bot_admin(guild_id, user_id)
-        flash("Bot admin added." if ok else "Already a bot admin.", "ok" if ok else "error")
+        flash(
+            "Bot admin added." if ok else "Already a bot admin.",
+            "ok" if ok else "error",
+        )
         return redirect(url_for("guild_detail", guild_id=guild_id))
 
     @app.post("/guilds/<int:guild_id>/admins/remove")
@@ -303,112 +365,103 @@ def create_app() -> Flask:
     def guild_admin_remove(guild_id: int):
         if storage.get_guild_config(guild_id) is None:
             flash(f"Guild {guild_id} not found.", "error")
-            return redirect(url_for("overview"))
+            return redirect(url_for("guilds"))
         try:
             user_id = int((request.form.get("user_id") or "").strip())
         except (TypeError, ValueError):
             flash("User ID must be an integer.", "error")
             return redirect(url_for("guild_detail", guild_id=guild_id))
         ok = storage.remove_bot_admin(guild_id, user_id)
-        flash("Bot admin removed." if ok else "User was not a bot admin.", "ok" if ok else "error")
+        flash(
+            "Bot admin removed." if ok else "User was not a bot admin.",
+            "ok" if ok else "error",
+        )
         return redirect(url_for("guild_detail", guild_id=guild_id))
+
+    @app.get("/subscribers")
+    @login_required
+    def subscribers():
+        return render_template(
+            "subscribers.html",
+            nav_tab="subscribers",
+            subscribers=storage.list_subscriber_profiles(),
+        )
+
+    @app.get("/subscribers/<int:user_id>")
+    @login_required
+    def subscriber_detail(user_id: int):
+        profile = storage.get_subscriber_profile(user_id)
+        if profile is None:
+            flash(f"Subscriber {user_id} not found.", "error")
+            return redirect(url_for("subscribers"))
+        bus = storage.get_bus_subscriptions_for_user(user_id)
+        usage = usage_buckets(user_id=user_id)
+        return render_template(
+            "subscriber_detail.html",
+            nav_tab="subscribers",
+            profile=profile,
+            bus=bus,
+            usage_json=json.dumps(usage),
+        )
+
+    @app.post("/subscribers/<int:user_id>/block")
+    @login_required
+    def subscriber_block(user_id: int):
+        blocked = request.form.get("blocked") == "on"
+        storage.set_dm_blocked(user_id, blocked)
+        _log("Subscriber %s blocked=%s", user_id, blocked)
+        flash("Block setting saved.", "ok")
+        return redirect(url_for("subscriber_detail", user_id=user_id))
 
     @app.get("/data")
     @login_required
     def data_browser():
-        import json
-
-        global_state = storage.get_global_state()
-        subscribers = {
-            "uod": storage.iter_uod_subscribers(),
-            "weather": storage.iter_weather_subscribers(),
-        }
-        bus_subs = storage.iter_bus_subscriptions()
-        routes = storage.get_bus_routes_cache()
-        routes_summary: dict[str, Any]
-        if routes is None:
-            routes_summary = {"status": "empty or stale"}
-        else:
-            routes_summary = {
-                "week_key": routes.get("week_key"),
-                "retrieved_at": routes.get("retrieved_at"),
-                "route_count": len(routes.get("routes") or []),
-                "short_names": [
-                    r.get("short_name") or r.get("key")
-                    for r in (routes.get("routes") or [])[:40]
-                ],
-            }
-        calendar_months = storage.list_calendar_month_summaries()
-        guild_cal_ids = storage.list_guild_calendar_ids()
-        guild_calendars: list[dict[str, Any]] = []
-        for gid in guild_cal_ids:
-            overlay = storage.get_guild_calendar(gid)
-            guild_calendars.append(
-                {
-                    "guild_id": gid,
-                    "hidden_count": len(overlay.get("hidden_ids") or []),
-                    "override_count": len(overlay.get("overrides") or {}),
-                    "custom_count": len(overlay.get("custom") or []),
-                }
-            )
-
-        selected = (request.args.get("view") or "global").strip()
-        pretty: str | None = None
-        title = selected
-        if selected == "global":
-            pretty = json.dumps(global_state, indent=2)
-            title = "global.json"
-        elif selected == "subscribers":
-            pretty = json.dumps(subscribers, indent=2)
-            title = "subscribers.json"
-        elif selected == "bus_subscriptions":
-            pretty = json.dumps({"subscriptions": bus_subs}, indent=2)
-            title = "bus_subscriptions.json"
-        elif selected == "bus_routes":
-            pretty = json.dumps(routes_summary, indent=2)
-            title = "bus_routes.json (summary)"
-        elif selected == "calendar":
-            pretty = json.dumps({"months": calendar_months}, indent=2)
-            title = "calendar.json (month summaries)"
-        elif selected.startswith("guild:"):
+        tree = list_data_tree()
+        selected = (request.args.get("path") or "").strip()
+        content: str | None = None
+        title = selected or "data/"
+        if selected and selected not in {".", "data"}:
+            candidate = (storage.DATA_DIR / selected).resolve()
+            root = storage.DATA_DIR.resolve()
             try:
-                gid = int(selected.split(":", 1)[1])
+                candidate.relative_to(root)
             except ValueError:
-                gid = -1
-            cfg = storage.get_guild_config(gid)
-            if cfg is None:
-                flash(f"Guild {gid} not found.", "error")
+                flash("Invalid path.", "error")
                 return redirect(url_for("data_browser"))
-            pretty = json.dumps(cfg, indent=2)
-            title = f"guilds/{gid}.json"
-        elif selected.startswith("guild_cal:"):
-            try:
-                gid = int(selected.split(":", 1)[1])
-            except ValueError:
-                gid = -1
-            pretty = json.dumps(storage.get_guild_calendar(gid), indent=2)
-            title = f"guild_calendars/{gid}.json"
-
+            if candidate.is_file():
+                title = selected
+                if candidate.stat().st_size <= 1_000_000:
+                    try:
+                        content = candidate.read_text(encoding="utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        content = "(binary or unreadable file)"
+                else:
+                    content = f"(file too large: {candidate.stat().st_size} bytes)"
         return render_template(
             "data.html",
+            nav_tab="data",
+            tree=tree,
             selected=selected,
-            pretty=pretty,
+            content=content,
             title=title,
-            guild_ids=storage.list_guild_ids(),
-            guild_calendars=guild_calendars,
-            calendar_months=calendar_months,
-            routes_summary=routes_summary,
         )
 
     @app.get("/actions")
     @login_required
     def actions():
-        return render_template("actions.html")
+        profile = get_bot_profile()
+        return render_template(
+            "actions.html",
+            nav_tab="actions",
+            profile=profile,
+            results=get_admin_command_results(8),
+        )
 
     @app.post("/actions/clear-bus")
     @login_required
     def actions_clear_bus():
         result = storage.clear_bus_caches()
+        _log("Cleared bus caches: %s", result)
         flash(
             "Cleared bus caches: "
             f"routes={result.get('routes_cleared')} "
@@ -422,8 +475,104 @@ def create_app() -> Flask:
     @login_required
     def actions_invalidate_calendar():
         count = storage.invalidate_calendar_cache()
+        _log("Invalidated %s calendar months", count)
         flash(f"Marked {count} calendar month(s) stale.", "ok")
         return redirect(url_for("actions"))
+
+    @app.post("/actions/force-uod")
+    @login_required
+    def actions_force_uod():
+        cmd_id = enqueue_admin_command("force_uod")
+        _log("Queued force_uod %s", cmd_id)
+        flash(f"Queued forced UOD update (id {cmd_id}). Bot will process within ~5s.", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/refresh-radar")
+    @login_required
+    def actions_refresh_radar():
+        cmd_id = enqueue_admin_command("refresh_radar")
+        _log("Queued refresh_radar %s", cmd_id)
+        flash(f"Queued radar refresh (id {cmd_id}).", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/activity")
+    @login_required
+    def actions_activity():
+        name = (request.form.get("activity_name") or "").strip()[:128]
+        if not name:
+            flash("Activity name required.", "error")
+            return redirect(url_for("actions"))
+        save_bot_profile(activity_name=name)
+        cmd_id = enqueue_admin_command("set_activity", {"activity_name": name})
+        _log("Queued set_activity %s → %s", cmd_id, name)
+        flash(f"Queued activity update (Watching {name}).", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/description")
+    @login_required
+    def actions_description():
+        description = (request.form.get("description") or "")[:400]
+        save_bot_profile(description=description)
+        cmd_id = enqueue_admin_command("set_description", {"description": description})
+        _log("Queued set_description %s", cmd_id)
+        flash("Queued bot description update.", "ok")
+        return redirect(url_for("actions"))
+
+    @app.get("/logs")
+    @login_required
+    def logs():
+        return render_template(
+            "logs.html",
+            nav_tab="logs",
+            bot_tail=read_log_tail(BOT_LOG_PATH),
+            admin_tail=read_log_tail(ADMIN_LOG_PATH),
+        )
+
+    @app.get("/api/logs/tail")
+    @login_required
+    def api_logs_tail():
+        source = (request.args.get("source") or "bot").strip()
+        path = BOT_LOG_PATH if source == "bot" else ADMIN_LOG_PATH
+        return jsonify({"source": source, "text": read_log_tail(path)})
+
+    @app.get("/api/logs/stream")
+    @login_required
+    def api_logs_stream():
+        source = (request.args.get("source") or "bot").strip()
+        path = BOT_LOG_PATH if source == "bot" else ADMIN_LOG_PATH
+
+        @stream_with_context
+        def generate():
+            pos = path.stat().st_size if path.exists() else 0
+            # Send current tail first.
+            yield f"data: {json.dumps({'text': read_log_tail(path)})}\n\n"
+            while True:
+                try:
+                    if path.exists():
+                        size = path.stat().st_size
+                        if size < pos:
+                            pos = 0
+                        if size > pos:
+                            with path.open("rb") as f:
+                                f.seek(pos)
+                                chunk = f.read().decode("utf-8", errors="replace")
+                                pos = f.tell()
+                            if chunk:
+                                yield f"data: {json.dumps({'append': chunk})}\n\n"
+                except OSError:
+                    pass
+                time.sleep(1)
+
+        return Response(generate(), mimetype="text/event-stream")
+
+    @app.get("/api/usage")
+    @login_required
+    def api_usage():
+        guild_raw = request.args.get("guild_id")
+        user_raw = request.args.get("user_id")
+        guild_id = int(guild_raw) if guild_raw else None
+        user_id = int(user_raw) if user_raw else None
+        return jsonify(usage_buckets(guild_id=guild_id, user_id=user_id))
 
     return app
 

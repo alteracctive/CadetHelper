@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Subscribers — CadetHelper Admin{% endblock %}
+{% block content %}
+<h1>Subscriber</h1>
+<div class="panel">
+  {% if not subscribers %}
+  <p class="muted">No subscribers yet.</p>
+  {% else %}
+  <table>
+    <thead>
+      <tr>
+        <th>User</th>
+        <th>UOD</th>
+        <th>Weather</th>
+        <th>Bus</th>
+        <th>Blocked</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in subscribers %}
+      <tr>
+        <td><a href="{{ url_for('subscriber_detail', user_id=s.user_id) }}">{{ s.user_id }}</a></td>
+        <td><span class="badge {{ 'on' if s.uod else 'off' }}">{{ "yes" if s.uod else "no" }}</span></td>
+        <td><span class="badge {{ 'on' if s.weather else 'off' }}">{{ "yes" if s.weather else "no" }}</span></td>
+        <td>{{ s.bus_count }}</td>
+        <td><span class="badge {{ 'off' if s.blocked else 'on' }}">{{ "blocked" if s.blocked else "ok" }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

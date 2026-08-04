@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 
+import discord
 from discord.ext import commands, tasks
 
 import storage
@@ -68,6 +69,8 @@ class PollingCog(commands.Cog):
             self.check_weather.start()
         if not self.check_bus.is_running():
             self.check_bus.start()
+        if not self.check_admin_commands.is_running():
+            self.check_admin_commands.start()
 
     def cog_unload(self) -> None:
         self.check_uod.cancel()
@@ -75,6 +78,7 @@ class PollingCog(commands.Cog):
         self.check_auto_weather.cancel()
         self.check_weather.cancel()
         self.check_bus.cancel()
+        self.check_admin_commands.cancel()
 
     @tasks.loop(minutes=CHECK_INTERVAL_MINUTES)
     async def check_uod(self) -> None:
@@ -196,6 +200,8 @@ class PollingCog(commands.Cog):
                 src,
                 retrieved_at=retrieved_at,
                 heading="🪖 Uniform of the Day",
+                guild_id=guild_id,
+                source="automated",
             )
             if ok:
                 storage.set_last_auto_fire(guild_id, fire_key)
@@ -288,6 +294,8 @@ class PollingCog(commands.Cog):
                 pop_max=threat.get("pop_max"),
                 pop_min=threat.get("pop_min"),
                 gif_bytes=gif_bytes,
+                guild_id=guild_id,
+                source="automated",
             )
             if ok:
                 storage.set_last_weather_auto_fire(guild_id, fire_key)
@@ -437,6 +445,93 @@ class PollingCog(commands.Cog):
     @check_bus.before_loop
     async def before_check_bus(self) -> None:
         await self.bot.wait_until_ready()
+
+    @tasks.loop(seconds=5)
+    async def check_admin_commands(self) -> None:
+        """Process commands queued by the local admin dashboard."""
+        from admin_state import (
+            pop_pending_admin_commands,
+            record_admin_command_result,
+            save_bot_profile,
+        )
+
+        pending = pop_pending_admin_commands()
+        if not pending:
+            return
+
+        for cmd in pending:
+            cmd_id = str(cmd.get("id") or "?")
+            cmd_type = str(cmd.get("type") or "")
+            payload = cmd.get("payload") if isinstance(cmd.get("payload"), dict) else {}
+            try:
+                if cmd_type == "force_uod":
+                    msg = await self._admin_force_uod()
+                    record_admin_command_result(cmd_id, ok=True, message=msg)
+                elif cmd_type == "set_activity":
+                    name = str(payload.get("activity_name") or "").strip()[:128]
+                    if not name:
+                        record_admin_command_result(
+                            cmd_id, ok=False, message="Empty activity name"
+                        )
+                        continue
+                    save_bot_profile(activity_name=name)
+                    await self.bot.change_presence(
+                        activity=discord.Activity(
+                            type=discord.ActivityType.watching,
+                            name=name,
+                        )
+                    )
+                    record_admin_command_result(
+                        cmd_id, ok=True, message=f"Activity set to Watching {name}"
+                    )
+                elif cmd_type == "set_description":
+                    description = str(payload.get("description") or "")[:400]
+                    save_bot_profile(description=description)
+                    await self.bot.http.edit_application_info(
+                        reason="CadetHelper admin dashboard",
+                        payload={"description": description},
+                    )
+                    record_admin_command_result(
+                        cmd_id, ok=True, message="Bot description updated"
+                    )
+                elif cmd_type == "refresh_radar":
+                    await fetch_radar_map_gif()
+                    record_admin_command_result(
+                        cmd_id, ok=True, message="Radar GIF refreshed"
+                    )
+                else:
+                    record_admin_command_result(
+                        cmd_id, ok=False, message=f"Unknown command: {cmd_type}"
+                    )
+            except Exception as exc:
+                log.exception("Admin command %s (%s) failed", cmd_id, cmd_type)
+                record_admin_command_result(
+                    cmd_id, ok=False, message=f"{type(exc).__name__}: {exc}"
+                )
+
+    @check_admin_commands.before_loop
+    async def before_check_admin_commands(self) -> None:
+        await self.bot.wait_until_ready()
+
+    async def _admin_force_uod(self) -> str:
+        uod = await fetch_uod()
+        if not uod:
+            return "UOD image not found on WordPress"
+        src, title = uod["src"], uod["title"]
+        if datetime.now(CENTRAL_TZ).hour >= POLLING_DAY_START_HOUR:
+            storage.ensure_first_uod_of_day(src, title)
+        previous = storage.get_last_uod()
+        prev_src = previous.get("src") if previous else None
+        retrieved_at = storage.set_last_uod(src, title)
+        if prev_src == src:
+            return f"UOD unchanged: {title} (updated retrieved_at)"
+        sent = await broadcast_uod(
+            title,
+            src,
+            retrieved_at=retrieved_at,
+            respect_sleeptime=False,
+        )
+        return f"UOD updated to {title}; alerted {sent} guild channel(s)"
 
 
 async def setup(bot: commands.Bot) -> None:

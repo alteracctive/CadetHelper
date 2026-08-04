@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from client import bot
-from config import TOKEN, log
+from config import TOKEN, configure_bot_file_logging, log
+
+configure_bot_file_logging()
 
 EXTENSIONS = (
     "cogs.polling",

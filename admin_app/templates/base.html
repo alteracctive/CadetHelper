@@ -5,15 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}CadetHelper Admin{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script src="{{ url_for('static', filename='admin.js') }}" defer></script>
 </head>
 <body>
   {% if session.get('admin_ok') %}
   <header class="topbar">
     <div class="brand">CadetHelper Admin</div>
     <nav class="nav">
-      <a href="{{ url_for('overview') }}">Overview</a>
-      <a href="{{ url_for('data_browser') }}">Data</a>
-      <a href="{{ url_for('actions') }}">Actions</a>
+      <a class="{{ 'active' if nav_tab == 'dashboard' else '' }}" href="{{ url_for('dashboard') }}">Dashboard</a>
+      <a class="{{ 'active' if nav_tab == 'guilds' else '' }}" href="{{ url_for('guilds') }}">Guild</a>
+      <a class="{{ 'active' if nav_tab == 'subscribers' else '' }}" href="{{ url_for('subscribers') }}">Subscriber</a>
+      <a class="{{ 'active' if nav_tab == 'data' else '' }}" href="{{ url_for('data_browser') }}">Data</a>
+      <a class="{{ 'active' if nav_tab == 'actions' else '' }}" href="{{ url_for('actions') }}">Actions</a>
+      <a class="{{ 'active' if nav_tab == 'logs' else '' }}" href="{{ url_for('logs') }}">Logs</a>
       <form method="post" action="{{ url_for('logout') }}">
         <button type="submit" class="secondary">Log out</button>
       </form>

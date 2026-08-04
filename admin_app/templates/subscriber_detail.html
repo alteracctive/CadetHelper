@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Subscriber {{ profile.user_id }} — CadetHelper Admin{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('subscribers') }}">← Subscriber list</a></p>
+<h1>User {{ profile.user_id }}</h1>
+
+<div class="chips">
+  <div class="chip"><span class="label">UOD</span><span class="value">{{ "yes" if profile.uod else "no" }}</span></div>
+  <div class="chip"><span class="label">Weather</span><span class="value">{{ "yes" if profile.weather else "no" }}</span></div>
+  <div class="chip"><span class="label">Bus schedules</span><span class="value">{{ profile.bus_count }}</span></div>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Block DMs</h2>
+  <p class="muted">When blocked, the bot will not send UOD, weather, or bus DMs to this user.</p>
+  <form method="post" action="{{ url_for('subscriber_block', user_id=profile.user_id) }}">
+    <label class="inline-check">
+      <input type="checkbox" name="blocked" {% if profile.blocked %}checked{% endif %}>
+      Block all bot DMs
+    </label>
+    <p><button type="submit">Save</button></p>
+  </form>
+</div>
+
+<div class="panel">
+  <h2 style="margin-top:0">Usage (last 24h)</h2>
+  <canvas id="usage-chart" height="100" data-usage='{{ usage_json|safe }}'></canvas>
+</div>
+
+{% if bus %}
+<div class="panel">
+  <h2 style="margin-top:0">Bus subscriptions</h2>
+  <table>
+    <thead><tr><th>Route</th><th>Stop</th><th>Time (CT)</th><th>Days</th></tr></thead>
+    <tbody>
+      {% for b in bus %}
+      <tr>
+        <td>{{ b.route_short_name or b.route_key }} · {{ b.direction_name }}</td>
+        <td>{{ b.stop_name }} ({{ b.stop_code }})</td>
+        <td>{{ "%02d"|format(b.hour) }}:{{ "%02d"|format(b.minute) }}</td>
+        <td>{% for d in b.days %}{{ weekday_names[d][:3] }}{% if not loop.last %},{% endif %}{% endfor %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

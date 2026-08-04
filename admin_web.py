@@ -21,7 +21,7 @@ def main() -> None:
     host = (os.getenv("ADMIN_BIND") or "127.0.0.1").strip() or "127.0.0.1"
     app = create_app()
     print(f"CadetHelper admin dashboard → http://{host}:{ADMIN_PORT}")
-    app.run(host=host, port=ADMIN_PORT, debug=False)
+    app.run(host=host, port=ADMIN_PORT, debug=False, threaded=True)
 
 
 if __name__ == "__main__":

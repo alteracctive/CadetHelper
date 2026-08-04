@@ -116,6 +116,15 @@ async def sync_app_commands(
         await _sync_guild_commands(tree, g)
 
 
+def _profile_activity_name() -> str:
+    try:
+        from admin_state import get_bot_profile
+
+        return str(get_bot_profile().get("activity_name") or "/subscriptions")
+    except Exception:
+        return "/subscriptions"
+
+
 class LifecycleCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -147,11 +156,25 @@ class LifecycleCog(commands.Cog):
             await self.bot.change_presence(
                 activity=discord.Activity(
                     type=discord.ActivityType.watching,
-                    name="/subscriptions",
+                    name=_profile_activity_name(),
                 )
             )
         except discord.HTTPException:
             log.exception("Failed to set presence")
+
+        try:
+            from admin_state import get_bot_profile, mark_bot_started
+
+            mark_bot_started()
+            profile = get_bot_profile()
+            description = profile.get("description") or ""
+            if isinstance(description, str) and description.strip():
+                await self.bot.http.edit_application_info(
+                    reason="CadetHelper admin dashboard",
+                    payload={"description": description.strip()[:400]},
+                )
+        except Exception:
+            log.exception("Failed to apply bot profile from admin state")
 
         polling = self.bot.get_cog("PollingCog")
         if polling is not None:

@@ -81,3 +81,52 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 log = logging.getLogger("cadethelper")
+
+
+def configure_bot_file_logging() -> None:
+    """Attach a rotating file handler for the Discord bot process."""
+    from logging.handlers import RotatingFileHandler
+
+    from admin_state import BOT_LOG_PATH, ensure_log_dirs
+
+    ensure_log_dirs()
+    for handler in list(log.handlers):
+        if getattr(handler, "_cadethelper_bot_file", False):
+            return
+    handler = RotatingFileHandler(
+        BOT_LOG_PATH,
+        maxBytes=2_000_000,
+        backupCount=3,
+        encoding="utf-8",
+    )
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+    )
+    handler._cadethelper_bot_file = True  # type: ignore[attr-defined]
+    log.addHandler(handler)
+
+
+def configure_admin_file_logging() -> None:
+    """Attach a rotating file handler for the admin dashboard process."""
+    from logging.handlers import RotatingFileHandler
+
+    from admin_state import ADMIN_LOG_PATH, ensure_log_dirs
+
+    ensure_log_dirs()
+    admin_log = logging.getLogger("cadethelper.admin")
+    admin_log.setLevel(logging.INFO)
+    for handler in list(admin_log.handlers):
+        if getattr(handler, "_cadethelper_admin_file", False):
+            return
+    handler = RotatingFileHandler(
+        ADMIN_LOG_PATH,
+        maxBytes=2_000_000,
+        backupCount=3,
+        encoding="utf-8",
+    )
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+    )
+    handler._cadethelper_admin_file = True  # type: ignore[attr-defined]
+    admin_log.addHandler(handler)
+    admin_log.propagate = False
