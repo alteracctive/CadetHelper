@@ -129,7 +129,7 @@ async def _reply_gate_message(interaction: discord.Interaction, message: str) ->
         else:
             await interaction.response.send_message(message, ephemeral=True)
     except discord.HTTPException:
-        log.debug("Failed to send guild gate reply", exc_info=True)
+        log.warning("Failed to send guild gate reply", exc_info=True)
 
 
 async def guild_interaction_gate(interaction: discord.Interaction) -> bool:

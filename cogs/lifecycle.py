@@ -130,10 +130,51 @@ class LifecycleCog(commands.Cog):
         self.bot = bot
         # Tree-level gate for setup / interactions_enabled (idempotent re-assign).
         bot.tree.interaction_check = guild_interaction_gate
+        bot.tree.on_error = self.on_app_command_tree_error
         # on_ready can fire on every reconnect; re-syncing every time burns Discord
         # rate limits and can make slash commands hang on "Sending message…".
         self._commands_synced = False
         self._started_marked = False
+
+    async def on_app_command_tree_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ) -> None:
+        """Log slash failures; acknowledge when nothing has answered yet."""
+        cmd = (
+            interaction.command.qualified_name
+            if interaction.command is not None
+            else "?"
+        )
+        # Gate returns False after sending its own reply → CheckFailure; ignore.
+        if isinstance(error, app_commands.CheckFailure) and interaction.response.is_done():
+            log.info("Command /%s blocked by check (already acknowledged)", cmd)
+            return
+
+        log.exception("App command error in /%s: %s", cmd, error)
+        try:
+            msg = "Something went wrong running that command."
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except discord.HTTPException:
+            log.exception("Failed to send app command error reply for /%s", cmd)
+
+    @commands.Cog.listener()
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        if interaction.type is not discord.InteractionType.application_command:
+            return
+        data = interaction.data if isinstance(interaction.data, dict) else {}
+        name = data.get("name") if isinstance(data, dict) else None
+        guild = interaction.guild
+        log.info(
+            "Slash interaction received: /%s guild=%s user=%s",
+            name or "?",
+            f"{guild.name} ({guild.id})" if guild else "DM",
+            interaction.user.id,
+        )
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
