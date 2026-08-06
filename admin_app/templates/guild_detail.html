@@ -6,11 +6,6 @@
 <p class="muted">Guild ID {{ guild_id }}</p>
 
 <div class="panel">
-  <h2 style="margin-top:0">Guild usage (last 24h · CT)</h2>
-      <canvas class="usage-chart" height="100" data-usage='{{ usage_json|safe }}'></canvas>
-</div>
-
-<div class="panel">
   <h2 style="margin-top:0">Permissions &amp; toggles</h2>
   <form method="post" action="{{ url_for('guild_toggles', guild_id=guild_id) }}">
     <label class="inline-check"><input type="checkbox" name="setup_completed" {% if guild.setup_completed %}checked{% endif %}> setup_completed</label>
@@ -163,5 +158,12 @@
     <label>Discord user ID <input type="text" name="user_id" required></label>
     <button type="submit">Add bot admin</button>
   </form>
+</div>
+
+<div class="panel panel-compact">
+  <h2 style="margin-top:0">Guild usage (last 24h · 30 min · CT)</h2>
+  <div class="chart-wrap chart-wrap-sm">
+    <canvas class="usage-chart" height="70" data-usage='{{ usage_json|safe }}'></canvas>
+  </div>
 </div>
 {% endblock %}

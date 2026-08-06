@@ -29,22 +29,34 @@ from embeds import widen_embed
 MAX_DAY_BUTTON_SLOTS = 20
 DAY_BUTTONS_PER_PAGE = MAX_DAY_BUTTON_SLOTS - 1
 
-# Keyword → emoji (stable order when a day/event matches several).
-_EMOJI_FOOTBALL = "🏈"
-_EMOJI_CORPS_RUN = "🏃"
-_EMOJI_HOLIDAY = "🎉"
-_EMOJI_SALUTE = "🫡"
-_EMOJI_BOOK = "📚"
+_keyword_pattern_cache: dict[str, re.Pattern[str]] = {}
 
-_RE_VS = re.compile(r"\bvs\.?\b", re.IGNORECASE)
-_RE_AT = re.compile(r"\bat\b", re.IGNORECASE)
-_RE_TEXAS_AM = re.compile(r"texas\s*a\s*&\s*m", re.IGNORECASE)
-_RE_CORPS_RUN = re.compile(r"corps\s*run", re.IGNORECASE)
-_RE_HOLIDAY = re.compile(r"holiday", re.IGNORECASE)
-_RE_REVIEW = re.compile(r"\breview\b", re.IGNORECASE)
-_RE_SILVER_TAPS = re.compile(r"silver\s*taps", re.IGNORECASE)
-_RE_READING_DAY = re.compile(r"reading\s*day", re.IGNORECASE)
-_RE_EXAMS = re.compile(r"\bexams?\b", re.IGNORECASE)
+
+def _keyword_pattern(keyword: str) -> re.Pattern[str]:
+    """Compile a case-insensitive matcher for one admin keyword."""
+    key = keyword.strip()
+    cached = _keyword_pattern_cache.get(key)
+    if cached is not None:
+        return cached
+    if not key:
+        pattern = re.compile(r"(?!)")  # never matches
+    else:
+        escaped = re.escape(key)
+        # Loosen spaces and allow optional spaces around & (Texas A & M).
+        body = re.sub(r"(?:\\ )+", r"\\s*", escaped)
+        body = body.replace(r"\&", r"\s*&\s*")
+        if re.search(r"\s", key):
+            pattern = re.compile(body, re.IGNORECASE)
+        elif key.lower() == "vs":
+            pattern = re.compile(rf"\b{body}\.?\b", re.IGNORECASE)
+        else:
+            pattern = re.compile(rf"\b{body}\b", re.IGNORECASE)
+    _keyword_pattern_cache[key] = pattern
+    return pattern
+
+
+def _title_matches_keyword(title: str, keyword: str) -> bool:
+    return bool(_keyword_pattern(keyword).search(title))
 
 
 @dataclass(frozen=True)
@@ -381,18 +393,24 @@ async def get_guild_month_admin_events(
 
 
 def event_emojis(title: str) -> list[str]:
-    """Return keyword emojis for an event title (stable order, deduped)."""
+    """Return keyword emojis for an event title (stable order, deduped).
+
+    Rules come from ``data/calendar_keywords.json`` (admin Actions → Calendar).
+    """
     emojis: list[str] = []
-    if _RE_VS.search(title) or _RE_AT.search(title) or _RE_TEXAS_AM.search(title):
-        emojis.append(_EMOJI_FOOTBALL)
-    if _RE_CORPS_RUN.search(title):
-        emojis.append(_EMOJI_CORPS_RUN)
-    if _RE_HOLIDAY.search(title):
-        emojis.append(_EMOJI_HOLIDAY)
-    if _RE_REVIEW.search(title) or _RE_SILVER_TAPS.search(title):
-        emojis.append(_EMOJI_SALUTE)
-    if _RE_READING_DAY.search(title) or _RE_EXAMS.search(title):
-        emojis.append(_EMOJI_BOOK)
+    seen: set[str] = set()
+    for rule in storage.get_calendar_emoji_rules():
+        emoji = str(rule.get("emoji") or "")
+        if not emoji or emoji in seen:
+            continue
+        keywords = rule.get("keywords") if isinstance(rule.get("keywords"), list) else []
+        if any(
+            _title_matches_keyword(title, str(keyword))
+            for keyword in keywords
+            if str(keyword).strip()
+        ):
+            seen.add(emoji)
+            emojis.append(emoji)
     return emojis
 
 

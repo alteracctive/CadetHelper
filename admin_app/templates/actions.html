@@ -12,9 +12,52 @@
 </div>
 
 <div class="panel">
-  <h2 style="margin-top:0">Invalidate calendar cache</h2>
+  <h2 style="margin-top:0">Calendar</h2>
+  <p class="muted">Mark cached Corps calendar months stale so the next <code>/calendar</code> view re-fetches from Tribe.</p>
   <form method="post" action="{{ url_for('actions_invalidate_calendar') }}" onsubmit="return confirm('Mark all calendar months stale?');">
     <button type="submit">Invalidate calendar months</button>
+  </form>
+
+  <h3>Event emoji keywords</h3>
+  <p class="muted">
+    System rules that automatically add emojis when an event title matches any keyword
+    (case-insensitive; single words use word boundaries). Order is the display order when
+    several rules match. Applies on the next calendar view — no bot restart needed.
+  </p>
+
+  {% for rule in calendar_keywords %}
+  <div class="list-row" style="align-items:flex-start; gap:0.75rem; flex-wrap:wrap">
+    <form method="post" action="{{ url_for('actions_calendar_keyword_update') }}" class="row" style="flex:1; min-width:240px">
+      <input type="hidden" name="rule_id" value="{{ rule.id }}">
+      <label>
+        Emoji
+        <input type="text" name="emoji" value="{{ rule.emoji }}" maxlength="16" required style="width:4.5rem">
+      </label>
+      <label style="flex:1; min-width:12rem">
+        Keywords (comma-separated)
+        <input type="text" name="keywords" value="{{ rule.keywords|join(', ') }}" required>
+      </label>
+      <button type="submit">Save</button>
+    </form>
+    <form method="post" action="{{ url_for('actions_calendar_keyword_delete') }}" onsubmit="return confirm('Delete this emoji keyword rule?');">
+      <input type="hidden" name="rule_id" value="{{ rule.id }}">
+      <button type="submit" class="danger">Delete</button>
+    </form>
+  </div>
+  {% else %}
+  <p class="muted">No keyword rules yet. Add one below (defaults are created on first load if the file is missing).</p>
+  {% endfor %}
+
+  <form method="post" action="{{ url_for('actions_calendar_keyword_add') }}" class="row" style="margin-top:0.85rem">
+    <label>
+      Emoji
+      <input type="text" name="emoji" maxlength="16" placeholder="🎓" required style="width:4.5rem">
+    </label>
+    <label style="flex:1; min-width:12rem">
+      Keywords (comma-separated)
+      <input type="text" name="keywords" placeholder="Graduation, Grad" required>
+    </label>
+    <button type="submit">Add rule</button>
   </form>
 </div>
 

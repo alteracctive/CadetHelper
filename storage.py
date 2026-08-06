@@ -4,6 +4,7 @@ Layout (under ``data/``):
 
 - ``global.json`` — shared state (``last_known_uod``, ``last_weather_threat``, ``first_uod_of_day``)
 - ``calendar.json`` — cached Corps calendar months (``months`` map)
+- ``calendar_keywords.json`` — system title→emoji keyword rules for calendar events
 - ``subscribers.json`` — global DM opt-ins (``uod`` / ``weather`` user id lists)
 - ``bus_subscriptions.json`` — global Aggie Spirit DM schedules (route/stop/time per user)
 - ``bus_routes.json`` — cached Aggie Spirit route list for the current week (Monday 07:00 CT)
@@ -33,6 +34,7 @@ log = logging.getLogger("cadethelper.storage")
 DATA_DIR = Path(__file__).resolve().parent / "data"
 GLOBAL_PATH = DATA_DIR / "global.json"
 CALENDAR_PATH = DATA_DIR / "calendar.json"
+CALENDAR_KEYWORDS_PATH = DATA_DIR / "calendar_keywords.json"
 SUBSCRIBERS_PATH = DATA_DIR / "subscribers.json"
 BUS_SUBSCRIPTIONS_PATH = DATA_DIR / "bus_subscriptions.json"
 BUS_ROUTES_PATH = DATA_DIR / "bus_routes.json"
@@ -2269,6 +2271,148 @@ def invalidate_calendar_cache() -> int:
     data["months"] = months
     _save_calendar(data)
     return count
+
+
+# Default Corps calendar title→emoji rules (seeded on first access).
+_DEFAULT_CALENDAR_EMOJI_RULES: list[dict[str, Any]] = [
+    {"emoji": "🏈", "keywords": ["vs", "at", "Texas A&M"]},
+    {"emoji": "🏃", "keywords": ["Corps Run"]},
+    {"emoji": "🎉", "keywords": ["holiday"]},
+    {"emoji": "🫡", "keywords": ["review", "Silver Taps"]},
+    {"emoji": "📚", "keywords": ["Reading Day", "exam", "exams"]},
+]
+
+
+def _normalize_keyword_list(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        parts = [p.strip() for p in raw.split(",")]
+    elif isinstance(raw, list):
+        parts = [str(p).strip() for p in raw]
+    else:
+        return []
+    out: list[str] = []
+    for part in parts:
+        if part and part not in out:
+            out.append(part[:80])
+    return out
+
+
+def _normalize_calendar_emoji_rule(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    emoji = str(raw.get("emoji") or "").strip()[:16]
+    keywords = _normalize_keyword_list(raw.get("keywords"))
+    if not emoji or not keywords:
+        return None
+    rule_id = str(raw.get("id") or "").strip() or uuid.uuid4().hex[:12]
+    return {"id": rule_id[:32], "emoji": emoji, "keywords": keywords}
+
+
+def _default_calendar_emoji_rules() -> list[dict[str, Any]]:
+    rules: list[dict[str, Any]] = []
+    for entry in _DEFAULT_CALENDAR_EMOJI_RULES:
+        normalized = _normalize_calendar_emoji_rule(
+            {
+                "id": uuid.uuid4().hex[:12],
+                "emoji": entry["emoji"],
+                "keywords": entry["keywords"],
+            }
+        )
+        if normalized:
+            rules.append(normalized)
+    return rules
+
+
+def get_calendar_emoji_rules() -> list[dict[str, Any]]:
+    """Return system calendar emoji keyword rules (creates defaults if missing)."""
+    with _lock:
+        data = _read_json(CALENDAR_KEYWORDS_PATH)
+        if data is None:
+            rules = _default_calendar_emoji_rules()
+            _atomic_write(CALENDAR_KEYWORDS_PATH, {"rules": rules})
+            return [dict(r) for r in rules]
+        raw_rules = data.get("rules") if isinstance(data, dict) else None
+        if not isinstance(raw_rules, list):
+            rules = _default_calendar_emoji_rules()
+            _atomic_write(CALENDAR_KEYWORDS_PATH, {"rules": rules})
+            return [dict(r) for r in rules]
+        rules: list[dict[str, Any]] = []
+        for raw in raw_rules:
+            normalized = _normalize_calendar_emoji_rule(raw)
+            if normalized:
+                rules.append(normalized)
+        cleaned = {"rules": rules}
+        if cleaned != data:
+            _atomic_write(CALENDAR_KEYWORDS_PATH, cleaned)
+        return [dict(r) for r in rules]
+
+
+def _save_calendar_emoji_rules(rules: list[dict[str, Any]]) -> None:
+    cleaned: list[dict[str, Any]] = []
+    for raw in rules:
+        normalized = _normalize_calendar_emoji_rule(raw)
+        if normalized:
+            cleaned.append(normalized)
+    with _lock:
+        _atomic_write(CALENDAR_KEYWORDS_PATH, {"rules": cleaned})
+
+
+def add_calendar_emoji_rule(emoji: str, keywords: list[str] | str) -> dict[str, Any] | None:
+    """Append a keyword→emoji rule. Returns the new rule, or None if invalid."""
+    rule = _normalize_calendar_emoji_rule(
+        {
+            "id": uuid.uuid4().hex[:12],
+            "emoji": emoji,
+            "keywords": keywords,
+        }
+    )
+    if rule is None:
+        return None
+    rules = get_calendar_emoji_rules()
+    rules.append(rule)
+    _save_calendar_emoji_rules(rules)
+    return rule
+
+
+def update_calendar_emoji_rule(
+    rule_id: str,
+    *,
+    emoji: str,
+    keywords: list[str] | str,
+) -> bool:
+    """Update an existing rule by id. Returns False if missing/invalid."""
+    rid = str(rule_id or "").strip()
+    if not rid:
+        return False
+    updated = _normalize_calendar_emoji_rule(
+        {"id": rid, "emoji": emoji, "keywords": keywords}
+    )
+    if updated is None:
+        return False
+    rules = get_calendar_emoji_rules()
+    found = False
+    for i, rule in enumerate(rules):
+        if rule["id"] == rid:
+            rules[i] = updated
+            found = True
+            break
+    if not found:
+        return False
+    _save_calendar_emoji_rules(rules)
+    return True
+
+
+def remove_calendar_emoji_rule(rule_id: str) -> bool:
+    """Delete a keyword→emoji rule. Returns True if something was removed."""
+    rid = str(rule_id or "").strip()
+    if not rid:
+        return False
+    rules = get_calendar_emoji_rules()
+    kept = [r for r in rules if r["id"] != rid]
+    if len(kept) == len(rules):
+        return False
+    _save_calendar_emoji_rules(kept)
+    return True
 
 
 def _empty_guild_calendar() -> dict[str, Any]:

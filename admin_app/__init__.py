@@ -33,13 +33,11 @@ from admin_state import (
     MIN_WEATHER_THREAT_RANGE_MILES,
     RADAR_CACHE_PATH,
     bot_uptime_seconds,
-    disk_usage,
     enqueue_admin_command,
     format_uptime,
     get_admin_command_results,
     get_bot_profile,
     list_data_tree,
-    memory_usage,
     read_log_tail,
     save_bot_profile,
 )
@@ -123,14 +121,10 @@ def create_app() -> Flask:
         first_uod = storage.get_first_uod_of_day()
         threat = storage.get_last_weather_threat()
         usage = usage_buckets()
-        ram = memory_usage()
-        disk = disk_usage()
         return render_template(
             "dashboard.html",
             nav_tab="dashboard",
             uptime=format_uptime(bot_uptime_seconds()),
-            ram_label=ram["label"],
-            disk_label=disk["label"],
             uod=uod,
             first_uod=first_uod,
             threat=threat,
@@ -470,6 +464,7 @@ def create_app() -> Flask:
             "actions.html",
             nav_tab="actions",
             profile=profile,
+            calendar_keywords=storage.get_calendar_emoji_rules(),
             results=get_admin_command_results(8),
         )
 
@@ -493,6 +488,45 @@ def create_app() -> Flask:
         count = storage.invalidate_calendar_cache()
         _log("Invalidated %s calendar months", count)
         flash(f"Marked {count} calendar month(s) stale.", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/calendar-keyword-add")
+    @login_required
+    def actions_calendar_keyword_add():
+        emoji = (request.form.get("emoji") or "").strip()
+        keywords = (request.form.get("keywords") or "").strip()
+        rule = storage.add_calendar_emoji_rule(emoji, keywords)
+        if rule is None:
+            flash("Need a non-empty emoji and at least one keyword.", "error")
+            return redirect(url_for("actions"))
+        _log("Added calendar emoji rule %s → %s", rule["id"], rule["emoji"])
+        flash(f"Added emoji rule {rule['emoji']}.", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/calendar-keyword-update")
+    @login_required
+    def actions_calendar_keyword_update():
+        rule_id = (request.form.get("rule_id") or "").strip()
+        emoji = (request.form.get("emoji") or "").strip()
+        keywords = (request.form.get("keywords") or "").strip()
+        if not storage.update_calendar_emoji_rule(
+            rule_id, emoji=emoji, keywords=keywords
+        ):
+            flash("Could not update that keyword rule.", "error")
+            return redirect(url_for("actions"))
+        _log("Updated calendar emoji rule %s", rule_id)
+        flash("Updated emoji keyword rule.", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/calendar-keyword-delete")
+    @login_required
+    def actions_calendar_keyword_delete():
+        rule_id = (request.form.get("rule_id") or "").strip()
+        if not storage.remove_calendar_emoji_rule(rule_id):
+            flash("Keyword rule not found.", "error")
+            return redirect(url_for("actions"))
+        _log("Deleted calendar emoji rule %s", rule_id)
+        flash("Deleted emoji keyword rule.", "ok")
         return redirect(url_for("actions"))
 
     @app.post("/actions/force-uod")
