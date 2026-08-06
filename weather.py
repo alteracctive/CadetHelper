@@ -197,6 +197,7 @@ def evaluate_threat(
     now: datetime | None = None,
     local_precip: bool | None = None,
     local_onset: datetime | None = None,
+    threat_range_miles: float | None = None,
 ) -> dict[str, Any]:
     """Evaluate rain/thunder threat and temp/PoP range in the next N hours.
 
@@ -208,6 +209,11 @@ def evaluate_threat(
     first HRRR valid time with campus precip (used for “expected around…”).
     """
     now = now or datetime.now(timezone.utc)
+    range_miles = (
+        float(threat_range_miles)
+        if isinstance(threat_range_miles, (int, float)) and threat_range_miles > 0
+        else float(WEATHER_THREAT_RANGE_MILES)
+    )
     window_start = now
     window_end = now + timedelta(minutes=WEATHER_LOOKAHEAD_MINUTES)
     retrieved_at = now.replace(microsecond=0).isoformat()
@@ -259,7 +265,7 @@ def evaluate_threat(
             kinds_list = ["rain"]
         active = True
         summary = "; ".join(summaries) if summaries else (
-            f"Precipitation indicated within {WEATHER_THREAT_RANGE_MILES:g} miles "
+            f"Precipitation indicated within {range_miles:g} miles "
             f"of campus (HRRR)"
         )
         expected_at = local_onset or nws_onset or now
@@ -267,7 +273,7 @@ def evaluate_threat(
         kinds_list = []
         active = False
         summary = (
-            f"No precipitation indicated within {WEATHER_THREAT_RANGE_MILES:g} miles "
+            f"No precipitation indicated within {range_miles:g} miles "
             f"of campus in the next {window_label}"
         )
         expected_at = None
@@ -297,7 +303,7 @@ def evaluate_threat(
         "temp_low": min(temps) if temps else None,
         "pop_max": max(pops) if pops else None,
         "pop_min": min(pops) if pops else None,
-        "threat_range_miles": WEATHER_THREAT_RANGE_MILES,
+        "threat_range_miles": range_miles,
     }
     if expected_at is not None and active:
         out["expected_at"] = expected_at.astimezone(timezone.utc).replace(
@@ -480,13 +486,24 @@ def _format_corps_flag_block(flag: dict[str, Any] | None) -> str | None:
     return "\n".join(lines)
 
 
+def _configured_threat_range_miles() -> float:
+    """Admin-tunable detection radius (miles); falls back to config default."""
+    try:
+        from admin_state import get_polling_settings
+
+        return float(get_polling_settings()["weather_threat_range_miles"])
+    except Exception:
+        return float(WEATHER_THREAT_RANGE_MILES)
+
+
 async def fetch_weather_threat() -> dict[str, Any]:
     """Live-fetch NWS hourly + local HRRR and evaluate the next-2-hour threat.
 
-    Alerts require IEM HRRR simulated reflectivity inside
-    ``WEATHER_THREAT_RANGE_MILES`` of campus. Also best-effort fetches Corps
-    heat-index flag status (``flag`` key; may be None).
+    Alerts require IEM HRRR simulated reflectivity inside the configured
+    threat radius of campus (default ``WEATHER_THREAT_RANGE_MILES``). Also
+    best-effort fetches Corps heat-index flag status (``flag`` key; may be None).
     """
+    range_miles = _configured_threat_range_miles()
     async with aiohttp.ClientSession(headers=HTTP_HEADERS) as session:
         periods = await _fetch_hourly_periods(session)
         try:
@@ -495,14 +512,19 @@ async def fetch_weather_threat() -> dict[str, Any]:
             log.exception("Failed to fetch Corps flag status")
             flag = None
         try:
-            local_onset = await _campus_hrrr_precip_onset(session)
+            local_onset = await _campus_hrrr_precip_onset(
+                session, range_miles=range_miles
+            )
             local_precip: bool | None = local_onset is not None
         except Exception:
             log.exception("Failed to check local HRRR precip; falling back to NWS-only")
             local_onset = None
             local_precip = None
     result = evaluate_threat(
-        periods, local_precip=local_precip, local_onset=local_onset
+        periods,
+        local_precip=local_precip,
+        local_onset=local_onset,
+        threat_range_miles=range_miles,
     )
     result["flag"] = flag
     result["local_precip"] = local_precip

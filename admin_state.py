@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import platform
+import shutil
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -19,8 +21,31 @@ BOT_LOG_PATH = LOGS_DIR / "bot.log"
 ADMIN_LOG_PATH = LOGS_DIR / "admin.log"
 
 DEFAULT_ACTIVITY = "/subscriptions"
+ACTIVITY_OVERRIDE_HOURS = 2
+ACTIVITY_OVERRIDE_KINDS = frozenset({"uod", "weather"})
+
+# Polling defaults (match config.py); admin Actions can override via bot_profile.json.
+MIN_WEATHER_POLL_MINUTES = 5
+DEFAULT_WEATHER_POLL_MINUTES = 10
+WEATHER_NIGHT_SLOWDOWN_MINUTES = 60
+WEATHER_NIGHT_START_HOUR = 18  # inclusive CT
+WEATHER_NIGHT_END_HOUR = 5  # exclusive CT (18:00 → 05:00 next day)
+MIN_WEATHER_THREAT_RANGE_MILES = 1
+DEFAULT_WEATHER_THREAT_RANGE_MILES = 5
+
+MIN_UOD_POLL_MINUTES = 15
+DEFAULT_UOD_POLL_MINUTES = 30
+UOD_NIGHT_SLOWDOWN_MINUTES = 120
+UOD_NIGHT_START_HOUR = 19  # inclusive CT
+UOD_NIGHT_END_HOUR = 7  # exclusive CT (19:00 → 07:00 next day)
+UOD_OVERCLOCK_NEAR_MINUTES = 30
+UOD_OVERCLOCK_IMMINENT_MINUTES = 10
+UOD_OVERCLOCK_AFTER_MINUTES = 10
+UOD_OVERCLOCK_NEAR_INTERVAL = 5
+UOD_OVERCLOCK_IMMINENT_INTERVAL = 2
 
 _profile_lock = RLock()
+_UNSET = object()
 
 
 def _empty_profile() -> dict[str, Any]:
@@ -28,7 +53,211 @@ def _empty_profile() -> dict[str, Any]:
         "activity_name": DEFAULT_ACTIVITY,
         "description": "",
         "started_at": None,
+        "activity_override_uod": False,
+        "activity_override_weather": False,
+        "activity_override": None,
+        "weather_poll_minutes": DEFAULT_WEATHER_POLL_MINUTES,
+        "weather_night_slowdown": False,
+        "weather_threat_range_miles": DEFAULT_WEATHER_THREAT_RANGE_MILES,
+        "uod_poll_minutes": DEFAULT_UOD_POLL_MINUTES,
+        "uod_night_slowdown": False,
+        "uod_weather_overclock": False,
     }
+
+
+def _clamp_int(value: Any, *, minimum: int, default: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, parsed)
+
+
+def _normalize_polling_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """Return clamped polling settings from a profile dict."""
+    return {
+        "weather_poll_minutes": _clamp_int(
+            data.get("weather_poll_minutes"),
+            minimum=MIN_WEATHER_POLL_MINUTES,
+            default=DEFAULT_WEATHER_POLL_MINUTES,
+        ),
+        "weather_night_slowdown": bool(data.get("weather_night_slowdown")),
+        "weather_threat_range_miles": _clamp_int(
+            data.get("weather_threat_range_miles"),
+            minimum=MIN_WEATHER_THREAT_RANGE_MILES,
+            default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
+        ),
+        "uod_poll_minutes": _clamp_int(
+            data.get("uod_poll_minutes"),
+            minimum=MIN_UOD_POLL_MINUTES,
+            default=DEFAULT_UOD_POLL_MINUTES,
+        ),
+        "uod_night_slowdown": bool(data.get("uod_night_slowdown")),
+        "uod_weather_overclock": bool(data.get("uod_weather_overclock")),
+    }
+
+
+def in_ct_hour_window(now: datetime, *, start_hour: int, end_hour: int) -> bool:
+    """True when ``now`` (any tz) falls in ``[start_hour, end_hour)`` CT; overnight OK."""
+    from config import CENTRAL_TZ
+
+    ct = now.astimezone(CENTRAL_TZ) if now.tzinfo else now.replace(tzinfo=CENTRAL_TZ)
+    hour = ct.hour
+    if start_hour == end_hour:
+        return True
+    if start_hour < end_hour:
+        return start_hour <= hour < end_hour
+    return hour >= start_hour or hour < end_hour
+
+
+def get_polling_settings(profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Admin-tunable UOD/weather poll intervals and related toggles."""
+    data = profile if isinstance(profile, dict) else get_bot_profile()
+    return _normalize_polling_fields(data)
+
+
+def weather_poll_interval_minutes(
+    settings: dict[str, Any] | None = None,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Effective weather poll interval (minutes) for the current CT time."""
+    cfg = settings if isinstance(settings, dict) else get_polling_settings()
+    now = now or datetime.now(timezone.utc)
+    base = _clamp_int(
+        cfg.get("weather_poll_minutes"),
+        minimum=MIN_WEATHER_POLL_MINUTES,
+        default=DEFAULT_WEATHER_POLL_MINUTES,
+    )
+    if cfg.get("weather_night_slowdown") and in_ct_hour_window(
+        now,
+        start_hour=WEATHER_NIGHT_START_HOUR,
+        end_hour=WEATHER_NIGHT_END_HOUR,
+    ):
+        return WEATHER_NIGHT_SLOWDOWN_MINUTES
+    return base
+
+
+def uod_overclock_interval_minutes(
+    *,
+    expected_at: datetime | str | None,
+    change_sent: bool = False,
+    now: datetime | None = None,
+) -> int | None:
+    """Return 2/5 when overclock applies, else None (use normal/night interval).
+
+    Window: from 30 minutes before ``expected_at`` through 10 minutes after.
+    Within 10 minutes before/after → 2 min; within 30 minutes before → 5 min.
+    Ends early when onset has arrived (``expected_at`` ≤ now) **and** a UOD
+    change message was already sent for this episode.
+    """
+    now = now or datetime.now(timezone.utc)
+    if isinstance(expected_at, str):
+        expected_at = _parse_iso_utc(expected_at)
+    if expected_at is None:
+        return None
+    if expected_at.tzinfo is None:
+        expected_at = expected_at.replace(tzinfo=timezone.utc)
+
+    delta_min = (expected_at - now).total_seconds() / 60.0
+    # Past the after-hit grace window.
+    if delta_min < -UOD_OVERCLOCK_AFTER_MINUTES:
+        return None
+    # Storm onset reached and UOD change already fan'd out → back to normal.
+    if delta_min <= 0 and change_sent:
+        return None
+    # Too early for overclock.
+    if delta_min > UOD_OVERCLOCK_NEAR_MINUTES:
+        return None
+    if delta_min <= UOD_OVERCLOCK_IMMINENT_MINUTES:
+        return UOD_OVERCLOCK_IMMINENT_INTERVAL
+    return UOD_OVERCLOCK_NEAR_INTERVAL
+
+
+def uod_poll_interval_minutes(
+    settings: dict[str, Any] | None = None,
+    *,
+    expected_at: datetime | str | None = None,
+    change_sent: bool = False,
+    now: datetime | None = None,
+) -> int:
+    """Effective UOD poll interval: overclock > night slowdown > base."""
+    cfg = settings if isinstance(settings, dict) else get_polling_settings()
+    now = now or datetime.now(timezone.utc)
+    base = _clamp_int(
+        cfg.get("uod_poll_minutes"),
+        minimum=MIN_UOD_POLL_MINUTES,
+        default=DEFAULT_UOD_POLL_MINUTES,
+    )
+    if cfg.get("uod_weather_overclock"):
+        overclock = uod_overclock_interval_minutes(
+            expected_at=expected_at,
+            change_sent=change_sent,
+            now=now,
+        )
+        if overclock is not None:
+            return overclock
+    if cfg.get("uod_night_slowdown") and in_ct_hour_window(
+        now,
+        start_hour=UOD_NIGHT_START_HOUR,
+        end_hour=UOD_NIGHT_END_HOUR,
+    ):
+        return UOD_NIGHT_SLOWDOWN_MINUTES
+    return base
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _normalize_activity_override(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "").strip().lower()
+    name = raw.get("name")
+    expires_at = raw.get("expires_at")
+    if kind not in ACTIVITY_OVERRIDE_KINDS:
+        return None
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if not isinstance(expires_at, str) or not expires_at.strip():
+        return None
+    if _parse_iso_utc(expires_at) is None:
+        return None
+    return {
+        "kind": kind,
+        "name": name.strip()[:128],
+        "expires_at": expires_at.strip(),
+    }
+
+
+def _override_is_live(
+    override: dict[str, str] | None,
+    *,
+    uod_enabled: bool,
+    weather_enabled: bool,
+    now: datetime | None = None,
+) -> bool:
+    if override is None:
+        return False
+    kind = override.get("kind")
+    if kind == "uod" and not uod_enabled:
+        return False
+    if kind == "weather" and not weather_enabled:
+        return False
+    expires = _parse_iso_utc(override.get("expires_at"))
+    if expires is None:
+        return False
+    now = now or datetime.now(timezone.utc)
+    return expires > now
 
 
 def get_bot_profile() -> dict[str, Any]:
@@ -46,6 +275,12 @@ def get_bot_profile() -> dict[str, Any]:
         started = data.get("started_at")
         if isinstance(started, str) and started.strip():
             base["started_at"] = started.strip()
+        base["activity_override_uod"] = bool(data.get("activity_override_uod"))
+        base["activity_override_weather"] = bool(data.get("activity_override_weather"))
+        base["activity_override"] = _normalize_activity_override(
+            data.get("activity_override")
+        )
+        base.update(_normalize_polling_fields(data))
         return base
 
 
@@ -54,6 +289,15 @@ def save_bot_profile(
     activity_name: str | None = None,
     description: str | None = None,
     started_at: str | None = None,
+    activity_override_uod: bool | None = None,
+    activity_override_weather: bool | None = None,
+    activity_override: Any = _UNSET,
+    weather_poll_minutes: int | None = None,
+    weather_night_slowdown: bool | None = None,
+    weather_threat_range_miles: int | None = None,
+    uod_poll_minutes: int | None = None,
+    uod_night_slowdown: bool | None = None,
+    uod_weather_overclock: bool | None = None,
 ) -> dict[str, Any]:
     with _profile_lock:
         current = get_bot_profile()
@@ -64,6 +308,46 @@ def save_bot_profile(
             current["description"] = description.strip()[:400]
         if started_at is not None:
             current["started_at"] = started_at
+        if activity_override_uod is not None:
+            current["activity_override_uod"] = bool(activity_override_uod)
+        if activity_override_weather is not None:
+            current["activity_override_weather"] = bool(activity_override_weather)
+        if activity_override is not _UNSET:
+            current["activity_override"] = _normalize_activity_override(
+                activity_override
+            )
+        if weather_poll_minutes is not None:
+            current["weather_poll_minutes"] = _clamp_int(
+                weather_poll_minutes,
+                minimum=MIN_WEATHER_POLL_MINUTES,
+                default=DEFAULT_WEATHER_POLL_MINUTES,
+            )
+        if weather_night_slowdown is not None:
+            current["weather_night_slowdown"] = bool(weather_night_slowdown)
+        if weather_threat_range_miles is not None:
+            current["weather_threat_range_miles"] = _clamp_int(
+                weather_threat_range_miles,
+                minimum=MIN_WEATHER_THREAT_RANGE_MILES,
+                default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
+            )
+        if uod_poll_minutes is not None:
+            current["uod_poll_minutes"] = _clamp_int(
+                uod_poll_minutes,
+                minimum=MIN_UOD_POLL_MINUTES,
+                default=DEFAULT_UOD_POLL_MINUTES,
+            )
+        if uod_night_slowdown is not None:
+            current["uod_night_slowdown"] = bool(uod_night_slowdown)
+        if uod_weather_overclock is not None:
+            current["uod_weather_overclock"] = bool(uod_weather_overclock)
+        # Drop a live override whose checkbox was turned off / expired.
+        live = current.get("activity_override")
+        if isinstance(live, dict) and not _override_is_live(
+            live,
+            uod_enabled=bool(current.get("activity_override_uod")),
+            weather_enabled=bool(current.get("activity_override_weather")),
+        ):
+            current["activity_override"] = None
         _atomic_write(BOT_PROFILE_PATH, current)
         return current
 
@@ -72,6 +356,108 @@ def mark_bot_started() -> str:
     when = _utc_now_iso()
     save_bot_profile(started_at=when)
     return when
+
+
+def effective_activity_name(profile: dict[str, Any] | None = None) -> str:
+    """Presence name: timed override when live, otherwise the configured base name."""
+    data = profile if isinstance(profile, dict) else get_bot_profile()
+    base = str(data.get("activity_name") or DEFAULT_ACTIVITY)
+    override = data.get("activity_override")
+    if isinstance(override, dict) and _override_is_live(
+        override,
+        uod_enabled=bool(data.get("activity_override_uod")),
+        weather_enabled=bool(data.get("activity_override_weather")),
+    ):
+        name = override.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()[:128]
+    return base[:128] or DEFAULT_ACTIVITY
+
+
+def clear_expired_activity_override() -> bool:
+    """Clear a stale/disabled timed override. Returns True if storage changed."""
+    with _profile_lock:
+        current = get_bot_profile()
+        override = current.get("activity_override")
+        if not isinstance(override, dict):
+            return False
+        if _override_is_live(
+            override,
+            uod_enabled=bool(current.get("activity_override_uod")),
+            weather_enabled=bool(current.get("activity_override_weather")),
+        ):
+            return False
+        current["activity_override"] = None
+        _atomic_write(BOT_PROFILE_PATH, current)
+        return True
+
+
+def start_activity_override(kind: str, name: str) -> str | None:
+    """Begin a 2-hour presence override. Returns the activity name, or None if skipped.
+
+    UOD overrides always win when enabled. A weather override is skipped while a
+    live UOD override is already active (UOD priority when both apply).
+    """
+    kind = str(kind or "").strip().lower()
+    cleaned = str(name or "").strip()[:128]
+    if kind not in ACTIVITY_OVERRIDE_KINDS or not cleaned:
+        return None
+
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(hours=ACTIVITY_OVERRIDE_HOURS)
+    ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    with _profile_lock:
+        current = get_bot_profile()
+        uod_on = bool(current.get("activity_override_uod"))
+        weather_on = bool(current.get("activity_override_weather"))
+        if kind == "uod" and not uod_on:
+            return None
+        if kind == "weather" and not weather_on:
+            return None
+
+        existing = current.get("activity_override")
+        if (
+            kind == "weather"
+            and isinstance(existing, dict)
+            and _override_is_live(
+                existing, uod_enabled=uod_on, weather_enabled=weather_on
+            )
+            and existing.get("kind") == "uod"
+        ):
+            return None
+
+        current["activity_override"] = {
+            "kind": kind,
+            "name": cleaned,
+            "expires_at": expires_at,
+        }
+        _atomic_write(BOT_PROFILE_PATH, current)
+        return cleaned
+
+
+def format_uod_activity_override(title: str) -> str:
+    cleaned = " ".join(str(title or "").split()) or "unknown"
+    return f"new UOD: {cleaned}"[:128]
+
+
+def format_weather_activity_override(
+    *,
+    expected_text: str | None = None,
+    kinds: list[str] | None = None,
+) -> str:
+    if isinstance(expected_text, str) and expected_text.strip():
+        return expected_text.strip()[:128]
+    kinds_list = [str(k).lower() for k in (kinds or []) if k]
+    if "thunder" in kinds_list and "rain" in kinds_list:
+        label = "Rain/thunder"
+    elif "thunder" in kinds_list:
+        label = "Thunder"
+    elif "rain" in kinds_list:
+        label = "Rain"
+    else:
+        label = "Weather"
+    return f"{label} expected soon on campus"[:128]
 
 
 def bot_uptime_seconds() -> float | None:
@@ -102,6 +488,185 @@ def format_uptime(seconds: float | None) -> str:
     parts.append(f"{minutes}m")
     parts.append(f"{secs}s")
     return " ".join(parts)
+
+
+def format_bytes(num: int | float | None) -> str:
+    if num is None:
+        return "—"
+    value = float(max(0, num))
+    units = ("B", "KB", "MB", "GB", "TB", "PB")
+    for unit in units[:-1]:
+        if value < 1024.0:
+            if unit == "B":
+                return f"{int(value)} {unit}"
+            return f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{value:.1f} {units[-1]}"
+
+
+def format_usage_pair(used: int | None, total: int | None) -> str:
+    """Human label like ``1.2 GB / 8.0 GB (15%)``."""
+    if used is None or total is None or total <= 0:
+        return "Unavailable"
+    pct = min(100.0, max(0.0, (used / total) * 100.0))
+    return f"{format_bytes(used)} / {format_bytes(total)} ({pct:.0f}%)"
+
+
+def _read_int_file(path: Path) -> int | None:
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw or raw == "max":
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    # Kernel sentinel for "no limit" on cgroup v1.
+    if value >= 2**62:
+        return None
+    return value if value >= 0 else None
+
+
+def _linux_cgroup_memory() -> tuple[int, int] | None:
+    """Return (used, limit) when the process has a finite cgroup memory limit."""
+    # cgroup v2
+    used = _read_int_file(Path("/sys/fs/cgroup/memory.current"))
+    limit = _read_int_file(Path("/sys/fs/cgroup/memory.max"))
+    if used is not None and limit is not None and limit > 0:
+        return used, limit
+    # cgroup v1
+    used = _read_int_file(Path("/sys/fs/cgroup/memory/memory.usage_in_bytes"))
+    limit = _read_int_file(Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"))
+    if used is not None and limit is not None and limit > 0:
+        return used, limit
+    return None
+
+
+def _linux_proc_memory() -> tuple[int, int] | None:
+    try:
+        text = Path("/proc/meminfo").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        parts = rest.strip().split()
+        if not parts:
+            continue
+        try:
+            kib = int(parts[0])
+        except ValueError:
+            continue
+        values[key] = kib * 1024
+    total = values.get("MemTotal")
+    if not total:
+        return None
+    available = values.get("MemAvailable")
+    if available is None:
+        free = values.get("MemFree", 0)
+        buffers = values.get("Buffers", 0)
+        cached = values.get("Cached", 0)
+        available = free + buffers + cached
+    used = max(0, total - available)
+    return used, total
+
+
+def _windows_memory() -> tuple[int, int] | None:
+    try:
+        import ctypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        total = int(status.ullTotalPhys)
+        available = int(status.ullAvailPhys)
+        if total <= 0:
+            return None
+        return max(0, total - available), total
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def memory_usage() -> dict[str, Any]:
+    """Host/container RAM usage for the admin Dashboard."""
+    pair: tuple[int, int] | None = None
+    source = "unknown"
+    system = platform.system()
+    if system == "Linux":
+        pair = _linux_cgroup_memory()
+        if pair is not None:
+            source = "cgroup"
+        else:
+            pair = _linux_proc_memory()
+            if pair is not None:
+                source = "host"
+    elif system == "Windows":
+        pair = _windows_memory()
+        if pair is not None:
+            source = "host"
+    else:
+        pair = _linux_proc_memory()
+        if pair is not None:
+            source = "host"
+
+    used = pair[0] if pair else None
+    total = pair[1] if pair else None
+    percent = None
+    if used is not None and total and total > 0:
+        percent = round(min(100.0, max(0.0, (used / total) * 100.0)), 1)
+    return {
+        "used": used,
+        "total": total,
+        "percent": percent,
+        "source": source,
+        "label": format_usage_pair(used, total),
+    }
+
+
+def disk_usage() -> dict[str, Any]:
+    """Filesystem usage for the volume that holds ``data/``."""
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        usage = shutil.disk_usage(DATA_DIR)
+    except OSError:
+        return {
+            "used": None,
+            "total": None,
+            "free": None,
+            "percent": None,
+            "label": "Unavailable",
+        }
+    used = int(usage.used)
+    total = int(usage.total)
+    free = int(usage.free)
+    percent = None
+    if total > 0:
+        percent = round(min(100.0, max(0.0, (used / total) * 100.0)), 1)
+    return {
+        "used": used,
+        "total": total,
+        "free": free,
+        "percent": percent,
+        "label": format_usage_pair(used, total),
+    }
 
 
 def _empty_commands() -> dict[str, Any]:

@@ -28,13 +28,18 @@ import storage
 from admin_state import (
     ADMIN_LOG_PATH,
     BOT_LOG_PATH,
+    MIN_UOD_POLL_MINUTES,
+    MIN_WEATHER_POLL_MINUTES,
+    MIN_WEATHER_THREAT_RANGE_MILES,
     RADAR_CACHE_PATH,
     bot_uptime_seconds,
+    disk_usage,
     enqueue_admin_command,
     format_uptime,
     get_admin_command_results,
     get_bot_profile,
     list_data_tree,
+    memory_usage,
     read_log_tail,
     save_bot_profile,
 )
@@ -118,10 +123,14 @@ def create_app() -> Flask:
         first_uod = storage.get_first_uod_of_day()
         threat = storage.get_last_weather_threat()
         usage = usage_buckets()
+        ram = memory_usage()
+        disk = disk_usage()
         return render_template(
             "dashboard.html",
             nav_tab="dashboard",
             uptime=format_uptime(bot_uptime_seconds()),
+            ram_label=ram["label"],
+            disk_label=disk["label"],
             uod=uod,
             first_uod=first_uod,
             threat=threat,
@@ -494,12 +503,95 @@ def create_app() -> Flask:
         flash(f"Queued forced UOD update (id {cmd_id}). Bot will process within ~5s.", "ok")
         return redirect(url_for("actions"))
 
+    @app.post("/actions/uod-polling")
+    @login_required
+    def actions_uod_polling():
+        raw_minutes = (request.form.get("uod_poll_minutes") or "").strip()
+        try:
+            minutes = int(raw_minutes)
+        except ValueError:
+            flash("UOD poll interval must be an integer.", "error")
+            return redirect(url_for("actions"))
+        if minutes < MIN_UOD_POLL_MINUTES:
+            flash(f"UOD poll interval must be at least {MIN_UOD_POLL_MINUTES} minutes.", "error")
+            return redirect(url_for("actions"))
+        night = request.form.get("uod_night_slowdown") == "1"
+        overclock = request.form.get("uod_weather_overclock") == "1"
+        save_bot_profile(
+            uod_poll_minutes=minutes,
+            uod_night_slowdown=night,
+            uod_weather_overclock=overclock,
+        )
+        cmd_id = enqueue_admin_command("apply_polling_settings")
+        _log(
+            "Saved UOD polling minutes=%s night=%s overclock=%s; queued %s",
+            minutes,
+            night,
+            overclock,
+            cmd_id,
+        )
+        flash(
+            f"Saved UOD polling ({minutes} min"
+            f"{'; night slowdown' if night else ''}"
+            f"{'; weather overclock' if overclock else ''}).",
+            "ok",
+        )
+        return redirect(url_for("actions"))
+
     @app.post("/actions/refresh-radar")
     @login_required
     def actions_refresh_radar():
         cmd_id = enqueue_admin_command("refresh_radar")
         _log("Queued refresh_radar %s", cmd_id)
         flash(f"Queued radar refresh (id {cmd_id}).", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/weather-polling")
+    @login_required
+    def actions_weather_polling():
+        raw_minutes = (request.form.get("weather_poll_minutes") or "").strip()
+        raw_range = (request.form.get("weather_threat_range_miles") or "").strip()
+        try:
+            minutes = int(raw_minutes)
+        except ValueError:
+            flash("Weather poll interval must be an integer.", "error")
+            return redirect(url_for("actions"))
+        try:
+            range_miles = int(raw_range)
+        except ValueError:
+            flash("Detection range must be an integer.", "error")
+            return redirect(url_for("actions"))
+        if minutes < MIN_WEATHER_POLL_MINUTES:
+            flash(
+                f"Weather poll interval must be at least {MIN_WEATHER_POLL_MINUTES} minutes.",
+                "error",
+            )
+            return redirect(url_for("actions"))
+        if range_miles < MIN_WEATHER_THREAT_RANGE_MILES:
+            flash(
+                f"Detection range must be at least {MIN_WEATHER_THREAT_RANGE_MILES} mile(s).",
+                "error",
+            )
+            return redirect(url_for("actions"))
+        night = request.form.get("weather_night_slowdown") == "1"
+        save_bot_profile(
+            weather_poll_minutes=minutes,
+            weather_threat_range_miles=range_miles,
+            weather_night_slowdown=night,
+        )
+        cmd_id = enqueue_admin_command("apply_polling_settings")
+        _log(
+            "Saved weather polling minutes=%s range=%s night=%s; queued %s",
+            minutes,
+            range_miles,
+            night,
+            cmd_id,
+        )
+        flash(
+            f"Saved weather polling ({minutes} min, {range_miles} mi"
+            f"{'; night slowdown' if night else ''}).",
+            "ok",
+        )
         return redirect(url_for("actions"))
 
     @app.post("/actions/activity")
@@ -513,6 +605,28 @@ def create_app() -> Flask:
         cmd_id = enqueue_admin_command("set_activity", {"activity_name": name})
         _log("Queued set_activity %s → %s", cmd_id, name)
         flash(f"Queued activity update (Watching {name}).", "ok")
+        return redirect(url_for("actions"))
+
+    @app.post("/actions/activity-overrides")
+    @login_required
+    def actions_activity_overrides():
+        uod_on = request.form.get("override_uod") == "1"
+        weather_on = request.form.get("override_weather") == "1"
+        save_bot_profile(
+            activity_override_uod=uod_on,
+            activity_override_weather=weather_on,
+        )
+        cmd_id = enqueue_admin_command(
+            "set_activity_overrides",
+            {"uod": uod_on, "weather": weather_on},
+        )
+        _log(
+            "Queued set_activity_overrides %s uod=%s weather=%s",
+            cmd_id,
+            uod_on,
+            weather_on,
+        )
+        flash("Queued activity override update.", "ok")
         return redirect(url_for("actions"))
 
     @app.post("/actions/description")

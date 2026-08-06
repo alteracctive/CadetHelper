@@ -7,10 +7,11 @@ from discord import app_commands
 from discord.ext import commands
 
 import storage
-from cogs.errors import guild_interaction_gate
+from cogs.errors import _qualified_command_name, guild_interaction_gate
 from config import AGGIE_MAROON, log
 from embeds import widen_embed
 from ephemeral_ttl import install_ephemeral_idle_dismiss
+from metrics import record
 
 # Published globally so ``/subscriptions`` appears in DMs with the bot.
 # Also guild-synced below so it shows up instantly inside servers.
@@ -85,9 +86,9 @@ async def sync_app_commands(
 
 def _profile_activity_name() -> str:
     try:
-        from admin_state import get_bot_profile
+        from admin_state import effective_activity_name
 
-        return str(get_bot_profile().get("activity_name") or "/subscriptions")
+        return effective_activity_name()
     except Exception:
         return "/subscriptions"
 
@@ -131,15 +132,23 @@ class LifecycleCog(commands.Cog):
     async def on_interaction(self, interaction: discord.Interaction) -> None:
         if interaction.type is not discord.InteractionType.application_command:
             return
-        data = interaction.data if isinstance(interaction.data, dict) else {}
-        name = data.get("name") if isinstance(data, dict) else None
+        name = _qualified_command_name(interaction) or "?"
         guild = interaction.guild
         log.info(
             "Slash interaction received: /%s guild=%s user=%s",
-            name or "?",
+            name,
             f"{guild.name} ({guild.id})" if guild else "DM",
             interaction.user.id,
         )
+        try:
+            record(
+                f"slash:{name}",
+                source="user",
+                guild_id=guild.id if guild else None,
+                user_id=interaction.user.id,
+            )
+        except OSError:
+            log.exception("Failed to record slash metric for /%s", name)
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:

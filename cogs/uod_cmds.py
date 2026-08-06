@@ -18,6 +18,7 @@ from posting import (
     set_uod_alert_channel,
 )
 from uod import build_uod_embed, fetch_uod
+from cogs.polling import apply_uod_activity_override
 from views import (
     AutoScheduleView,
     DailyDaysView,
@@ -399,6 +400,7 @@ class UodCog(commands.Cog):
             retrieved_at=retrieved_at,
         )
         if changed:
+            await apply_uod_activity_override(self.bot, title)
             if channel is not None:
                 ok = await send_uod_to_channel(
                     channel.id,

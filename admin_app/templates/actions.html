@@ -19,18 +19,58 @@
 </div>
 
 <div class="panel">
-  <h2 style="margin-top:0">Forced UOD update</h2>
+  <h2 style="margin-top:0">UOD update</h2>
   <p class="muted">Live-fetch WordPress UOD, update storage, and fan-out if the image URL changed (same idea as <code>/uod_forced</code>).</p>
   <form method="post" action="{{ url_for('actions_force_uod') }}">
     <button type="submit">Force UOD update</button>
   </form>
+
+  <h3>Polling</h3>
+  <form method="post" action="{{ url_for('actions_uod_polling') }}">
+    <label>
+      UOD poll interval (minutes)
+      <input type="number" name="uod_poll_minutes" min="15" step="1" required
+             value="{{ profile.uod_poll_minutes }}">
+    </label>
+    <p class="muted">Integer only. Minimum 15 minutes (default 30).</p>
+    <label class="check">
+      <input type="checkbox" name="uod_night_slowdown" value="1" {% if profile.uod_night_slowdown %}checked{% endif %}>
+      Night slowdown: poll every 2 hours from 19:00–07:00 CT
+    </label>
+    <label class="check">
+      <input type="checkbox" name="uod_weather_overclock" value="1" {% if profile.uod_weather_overclock %}checked{% endif %}>
+      Weather overclock: when rain/thunder is expected, poll every 5 minutes (within 30 min) or every 2 minutes (within 10 min before through 10 min after onset). Returns to normal after that window, or sooner once onset arrives and a UOD change alert was sent.
+    </label>
+    <p><button type="submit">Save UOD polling</button></p>
+  </form>
 </div>
 
 <div class="panel">
-  <h2 style="margin-top:0">Refresh radar GIF</h2>
+  <h2 style="margin-top:0">Weather</h2>
   <p class="muted">Ask the bot to rebuild the campus HRRR GIF used on weather posts.</p>
   <form method="post" action="{{ url_for('actions_refresh_radar') }}">
     <button type="submit">Refresh radar</button>
+  </form>
+
+  <h3>Polling &amp; detection</h3>
+  <form method="post" action="{{ url_for('actions_weather_polling') }}">
+    <label>
+      Weather poll interval (minutes)
+      <input type="number" name="weather_poll_minutes" min="5" step="1" required
+             value="{{ profile.weather_poll_minutes }}">
+    </label>
+    <p class="muted">Integer only. Minimum 5 minutes (default 10).</p>
+    <label>
+      Rain/thunder detection range (miles)
+      <input type="number" name="weather_threat_range_miles" min="1" step="1" required
+             value="{{ profile.weather_threat_range_miles }}">
+    </label>
+    <p class="muted">Integer only. Minimum 1 mile (default 5). HRRR reflectivity inside this radius of campus can raise an alert.</p>
+    <label class="check">
+      <input type="checkbox" name="weather_night_slowdown" value="1" {% if profile.weather_night_slowdown %}checked{% endif %}>
+      Night slowdown: poll every 1 hour from 18:00–05:00 CT
+    </label>
+    <p><button type="submit">Save weather polling</button></p>
   </form>
 </div>
 
@@ -43,6 +83,32 @@
     </label>
     <p><button type="submit">Update activity</button></p>
   </form>
+
+  <h3>Override</h3>
+  <p class="muted">
+    When checked, temporarily replace Watching … for 2 hours after the event.
+    If both apply at once, UOD takes priority.
+  </p>
+  <form method="post" action="{{ url_for('actions_activity_overrides') }}">
+    <label class="check">
+      <input type="checkbox" name="override_uod" value="1" {% if profile.activity_override_uod %}checked{% endif %}>
+      UOD change (state new UOD)
+    </label>
+    <label class="check">
+      <input type="checkbox" name="override_weather" value="1" {% if profile.activity_override_weather %}checked{% endif %}>
+      Weather alerts (state when rain/thunder going to start)
+    </label>
+    <p><button type="submit">Save overrides</button></p>
+  </form>
+  {% if profile.activity_override %}
+  <p class="muted">
+    Active override: Watching <strong>{{ profile.activity_override.name }}</strong>
+    · expires {{ profile.activity_override.expires_at|ct_time }}
+    · {{ profile.activity_override.kind }}
+  </p>
+  {% else %}
+  <p class="muted">No activity override active.</p>
+  {% endif %}
 </div>
 
 {% if results %}

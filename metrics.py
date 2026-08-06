@@ -1,7 +1,8 @@
 """Append-only action metrics for the admin usage graphs.
 
-Events live in ``data/metrics.jsonl`` (one JSON object per line). Each successful
-bot action records ``source`` as ``automated`` or ``user``.
+Events live in ``data/metrics.jsonl`` (one JSON object per line). Each event
+records ``source`` as ``automated`` (scheduled/poll posts) or ``user``
+(slash commands and user-triggered sends).
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ def record(
     guild_id: int | None = None,
     user_id: int | None = None,
 ) -> None:
-    """Append one successful action event."""
+    """Append one usage event (slash command or successful post/DM)."""
     event: dict[str, Any] = {
         "ts": _utc_now().isoformat(),
         "action": str(action),

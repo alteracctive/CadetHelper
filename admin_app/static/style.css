@@ -106,6 +106,15 @@ a {
   min-width: 110px;
 }
 
+.dashboard-page .chip-wide {
+  min-width: 180px;
+}
+
+.dashboard-page .chip-wide .value {
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .panel-compact {
   padding: 0.7rem 0.85rem;
   margin-bottom: 0.75rem;
@@ -128,7 +137,7 @@ a {
 }
 
 .chart-wrap-sm {
-  height: 140px;
+  height: 210px;
 }
 
 .chart-wrap-mini {
@@ -391,8 +400,17 @@ button.secondary:hover,
   border-color: var(--maroon);
 }
 
-.stack form + form {
-  margin-top: 0.5rem;
+label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin: 0.35rem 0;
+  font-size: 0.92rem;
+  line-height: 1.35;
+}
+
+label.check input {
+  margin-top: 0.2rem;
 }
 
 pre.json {

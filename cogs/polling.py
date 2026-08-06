@@ -9,13 +9,22 @@ import discord
 from discord.ext import commands, tasks
 
 import storage
+from admin_state import (
+    UOD_NIGHT_END_HOUR,
+    UOD_NIGHT_START_HOUR,
+    WEATHER_NIGHT_END_HOUR,
+    WEATHER_NIGHT_START_HOUR,
+    get_polling_settings,
+    in_ct_hour_window,
+    uod_overclock_interval_minutes,
+    uod_poll_interval_minutes,
+    weather_poll_interval_minutes,
+)
 from config import (
     AUTO_CHECK_SECONDS,
     BUS_CHECK_SECONDS,
     CENTRAL_TZ,
-    CHECK_INTERVAL_MINUTES,
     POLLING_DAY_START_HOUR,
-    WEATHER_CHECK_MINUTES,
     log,
 )
 from posting import (
@@ -30,14 +39,57 @@ from uod import fetch_uod
 from weather import fetch_radar_map_gif, fetch_weather_threat
 
 
-async def wait_until_polling_window() -> None:
+async def _set_watching(bot: commands.Bot, name: str) -> None:
+    try:
+        await bot.change_presence(
+            activity=discord.Activity(
+                type=discord.ActivityType.watching,
+                name=name[:128],
+            )
+        )
+    except discord.HTTPException:
+        log.exception("Failed to update bot activity to Watching %s", name)
+
+
+async def apply_uod_activity_override(bot: commands.Bot, title: str) -> None:
+    from admin_state import format_uod_activity_override, start_activity_override
+
+    name = start_activity_override("uod", format_uod_activity_override(title))
+    if name:
+        log.info("Activity override (UOD) → Watching %s", name)
+        await _set_watching(bot, name)
+
+
+async def apply_weather_activity_override(bot: commands.Bot, threat: dict) -> None:
+    from admin_state import (
+        format_weather_activity_override,
+        start_activity_override,
+    )
+
+    kinds = threat.get("kinds") if isinstance(threat.get("kinds"), list) else []
+    expected = threat.get("expected_text")
+    label = format_weather_activity_override(
+        expected_text=expected if isinstance(expected, str) else None,
+        kinds=[str(k) for k in kinds],
+    )
+    name = start_activity_override("weather", label)
+    if name:
+        log.info("Activity override (weather) → Watching %s", name)
+        await _set_watching(bot, name)
+
+
+async def wait_until_polling_window(*, allow_overnight: bool = False) -> None:
     """Block until Central Time is at/after ``POLLING_DAY_START_HOUR`` (default 7 AM).
 
     Overnight iterations sleep until 7:00 AM CT so the first UOD/weather poll of
-    the operational day runs at that boundary.
+    the operational day runs at that boundary. When ``allow_overnight`` is True
+    (night slowdown or UOD weather overclock), the pause is skipped so reduced /
+    accelerated overnight polls can run.
     """
     now = datetime.now(CENTRAL_TZ)
     if now.hour >= POLLING_DAY_START_HOUR:
+        return
+    if allow_overnight:
         return
     target = now.replace(
         hour=POLLING_DAY_START_HOUR,
@@ -57,6 +109,11 @@ async def wait_until_polling_window() -> None:
 class PollingCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        # Track UOD change fan-out during a weather-overclock episode.
+        self._uod_overclock_expected_key: str | None = None
+        self._uod_overclock_change_sent: bool = False
+        self._last_uod_poll_at: datetime | None = None
+        self._last_weather_poll_at: datetime | None = None
 
     def start_loops(self) -> None:
         if not self.check_uod.is_running():
@@ -80,16 +137,103 @@ class PollingCog(commands.Cog):
         self.check_bus.cancel()
         self.check_admin_commands.cancel()
 
-    @tasks.loop(minutes=CHECK_INTERVAL_MINUTES)
+    def _sync_overclock_episode(self, expected_at: str | None) -> None:
+        """Reset change-sent flag when the precip onset episode changes."""
+        key = expected_at if isinstance(expected_at, str) and expected_at.strip() else None
+        if key != self._uod_overclock_expected_key:
+            self._uod_overclock_expected_key = key
+            self._uod_overclock_change_sent = False
+
+    def _mark_uod_change_sent_for_overclock(self) -> None:
+        threat = storage.get_last_weather_threat()
+        expected = (
+            threat.get("expected_at")
+            if isinstance(threat, dict) and threat.get("active")
+            else None
+        )
+        self._sync_overclock_episode(expected if isinstance(expected, str) else None)
+        if self._uod_overclock_expected_key:
+            self._uod_overclock_change_sent = True
+
+    def _effective_uod_interval(self, settings: dict | None = None) -> int:
+        cfg = settings if isinstance(settings, dict) else get_polling_settings()
+        threat = storage.get_last_weather_threat()
+        expected_at = (
+            threat.get("expected_at")
+            if isinstance(threat, dict) and threat.get("active")
+            else None
+        )
+        self._sync_overclock_episode(
+            expected_at if isinstance(expected_at, str) else None
+        )
+        return uod_poll_interval_minutes(
+            cfg,
+            expected_at=expected_at if isinstance(expected_at, str) else None,
+            change_sent=self._uod_overclock_change_sent,
+        )
+
+    def _poll_due(self, last: datetime | None, interval_minutes: int) -> bool:
+        if last is None:
+            return True
+        elapsed = (datetime.now(timezone.utc) - last).total_seconds()
+        return elapsed >= max(interval_minutes, 1) * 60 - 5
+
+    def _uod_allow_overnight(self, settings: dict) -> bool:
+        now = datetime.now(CENTRAL_TZ)
+        if settings.get("uod_night_slowdown") and in_ct_hour_window(
+            now,
+            start_hour=UOD_NIGHT_START_HOUR,
+            end_hour=UOD_NIGHT_END_HOUR,
+        ):
+            return True
+        if not settings.get("uod_weather_overclock"):
+            return False
+        threat = storage.get_last_weather_threat()
+        expected_at = (
+            threat.get("expected_at")
+            if isinstance(threat, dict) and threat.get("active")
+            else None
+        )
+        return (
+            uod_overclock_interval_minutes(
+                expected_at=expected_at if isinstance(expected_at, str) else None,
+                change_sent=self._uod_overclock_change_sent,
+            )
+            is not None
+        )
+
+    def _weather_allow_overnight(self, settings: dict) -> bool:
+        if not settings.get("weather_night_slowdown"):
+            return False
+        return in_ct_hour_window(
+            datetime.now(CENTRAL_TZ),
+            start_hour=WEATHER_NIGHT_START_HOUR,
+            end_hour=WEATHER_NIGHT_END_HOUR,
+        )
+
+    @tasks.loop(minutes=1)
     async def check_uod(self) -> None:
-        await wait_until_polling_window()
+        settings = get_polling_settings()
+        interval = self._effective_uod_interval(settings)
+        if not self._poll_due(self._last_uod_poll_at, interval):
+            return
+
+        await wait_until_polling_window(
+            allow_overnight=self._uod_allow_overnight(settings)
+        )
+        # Re-check due after a possible overnight sleep.
+        interval = self._effective_uod_interval(settings)
+        if not self._poll_due(self._last_uod_poll_at, interval):
+            return
 
         try:
             uod = await fetch_uod()
         except Exception:
             log.exception("Failed to fetch UOD")
+            self._last_uod_poll_at = datetime.now(timezone.utc)
             return
 
+        self._last_uod_poll_at = datetime.now(timezone.utc)
         if not uod:
             return
 
@@ -125,6 +269,8 @@ class PollingCog(commands.Cog):
                 not seeded_first and storage.uod_differs_from_first_of_day(src)
             ),
         )
+        self._mark_uod_change_sent_for_overclock()
+        await apply_uod_activity_override(self.bot, title)
 
     @check_uod.before_loop
     async def before_check_uod(self) -> None:
@@ -316,17 +462,29 @@ class PollingCog(commands.Cog):
     async def before_check_auto_weather(self) -> None:
         await self.bot.wait_until_ready()
 
-    @tasks.loop(minutes=WEATHER_CHECK_MINUTES)
+    @tasks.loop(minutes=1)
     async def check_weather(self) -> None:
         """Rising-edge rain/thunder alerts for the next 2 hours at TAMU."""
-        await wait_until_polling_window()
+        settings = get_polling_settings()
+        interval = weather_poll_interval_minutes(settings)
+        if not self._poll_due(self._last_weather_poll_at, interval):
+            return
+
+        await wait_until_polling_window(
+            allow_overnight=self._weather_allow_overnight(settings)
+        )
+        interval = weather_poll_interval_minutes(settings)
+        if not self._poll_due(self._last_weather_poll_at, interval):
+            return
 
         try:
             threat = await fetch_weather_threat()
         except Exception:
             log.exception("Failed to fetch weather threat")
+            self._last_weather_poll_at = datetime.now(timezone.utc)
             return
 
+        self._last_weather_poll_at = datetime.now(timezone.utc)
         previous = storage.get_last_weather_threat()
         was_active = bool(previous and previous.get("active"))
 
@@ -374,6 +532,7 @@ class PollingCog(commands.Cog):
                 threat["kinds"],
                 threat["summary"],
             )
+            await apply_weather_activity_override(self.bot, threat)
 
         # Rising-edge plus catch-up for guilds that were in sleeptime at onset.
         sent = await broadcast_weather(
@@ -464,10 +623,17 @@ class PollingCog(commands.Cog):
     async def check_admin_commands(self) -> None:
         """Process commands queued by the local admin dashboard."""
         from admin_state import (
+            clear_expired_activity_override,
+            effective_activity_name,
             pop_pending_admin_commands,
             record_admin_command_result,
             save_bot_profile,
         )
+
+        if clear_expired_activity_override():
+            restored = effective_activity_name()
+            log.info("Activity override expired; restored Watching %s", restored)
+            await _set_watching(self.bot, restored)
 
         pending = pop_pending_admin_commands()
         if not pending:
@@ -489,14 +655,37 @@ class PollingCog(commands.Cog):
                         )
                         continue
                     save_bot_profile(activity_name=name)
-                    await self.bot.change_presence(
-                        activity=discord.Activity(
-                            type=discord.ActivityType.watching,
-                            name=name,
+                    shown = effective_activity_name()
+                    await _set_watching(self.bot, shown)
+                    if shown == name:
+                        record_admin_command_result(
+                            cmd_id, ok=True, message=f"Activity set to Watching {name}"
                         )
+                    else:
+                        record_admin_command_result(
+                            cmd_id,
+                            ok=True,
+                            message=(
+                                f"Base activity set to {name}; "
+                                f"override still showing Watching {shown}"
+                            ),
+                        )
+                elif cmd_type == "set_activity_overrides":
+                    save_bot_profile(
+                        activity_override_uod=bool(payload.get("uod")),
+                        activity_override_weather=bool(payload.get("weather")),
                     )
+                    shown = effective_activity_name()
+                    await _set_watching(self.bot, shown)
                     record_admin_command_result(
-                        cmd_id, ok=True, message=f"Activity set to Watching {name}"
+                        cmd_id,
+                        ok=True,
+                        message=(
+                            "Activity overrides updated "
+                            f"(uod={bool(payload.get('uod'))}, "
+                            f"weather={bool(payload.get('weather'))}); "
+                            f"Watching {shown}"
+                        ),
                     )
                 elif cmd_type == "set_description":
                     description = str(payload.get("description") or "")[:400]
@@ -512,6 +701,22 @@ class PollingCog(commands.Cog):
                     await fetch_radar_map_gif()
                     record_admin_command_result(
                         cmd_id, ok=True, message="Radar GIF refreshed"
+                    )
+                elif cmd_type == "apply_polling_settings":
+                    # Clear last-poll stamps so the next 1-minute tick can run
+                    # immediately under the new intervals when due.
+                    self._last_uod_poll_at = None
+                    self._last_weather_poll_at = None
+                    settings = get_polling_settings()
+                    uod_m = self._effective_uod_interval(settings)
+                    weather_m = weather_poll_interval_minutes(settings)
+                    record_admin_command_result(
+                        cmd_id,
+                        ok=True,
+                        message=(
+                            f"Polling settings applied "
+                            f"(UOD {uod_m}m, weather {weather_m}m)"
+                        ),
                     )
                 else:
                     record_admin_command_result(
@@ -545,6 +750,8 @@ class PollingCog(commands.Cog):
             retrieved_at=retrieved_at,
             respect_sleeptime=False,
         )
+        self._mark_uod_change_sent_for_overclock()
+        await apply_uod_activity_override(self.bot, title)
         return f"UOD updated to {title}; alerted {sent} guild channel(s)"
 
 

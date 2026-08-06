@@ -41,8 +41,8 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `data/global.json` | Shared runtime state: `last_known_uod`, `last_weather_threat`, `first_uod_of_day` (gitignored) |
 | `data/calendar.json` | Cached Corps calendar months (gitignored). Created on first `/calendar` use |
 | `data/subscribers.json` | Global DM opt-ins: `uod` / `weather` user id lists + optional `blocked` list (gitignored) |
-| `data/metrics.jsonl` | Successful bot action events for usage graphs (gitignored) |
-| `data/bot_profile.json` | Persisted Watching activity name, application description, bot `started_at` (gitignored) |
+| `data/metrics.jsonl` | Usage events for graphs (gitignored): slash commands + successful channel/DM sends |
+| `data/bot_profile.json` | Persisted Watching activity name, optional UOD/weather activity-override prefs + timed override, application description, bot `started_at`, admin-tunable UOD/weather poll intervals + night slowdown / UOD weather-overclock toggles + weather threat range miles (gitignored) |
 | `data/admin_commands.json` | Pending/result queue from admin UI → bot process (gitignored) |
 | `data/cache/radar.gif` | Last campus HRRR radar GIF for the admin Dashboard (gitignored) |
 | `data/logs/bot.log` | Rotating Discord bot log (gitignored) |
@@ -80,7 +80,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 - NWS API (no API key): resolve `https://api.weather.gov/points/{TAMU_LAT},{TAMU_LON}` then fetch `forecastHourly`
 - Fixed campus point: ~`30.6187, -96.3365` (MSC / Academic core)
 - Threat window: hourly periods overlapping **now … now+`WEATHER_LOOKAHEAD_MINUTES`** (default **120** / 2 hours)
-- Threat **active** only when IEM HRRR simulated reflectivity appears inside **`WEATHER_THREAT_RANGE_MILES`** (default **5**) of campus during that window. NWS text/PoP classify rain vs thunder and supply PoP/temps, but cannot raise an alert alone (if HRRR check fails, falls back to NWS-only evaluation)
+- Threat **active** only when IEM HRRR simulated reflectivity appears inside the configured campus threat radius (default **`WEATHER_THREAT_RANGE_MILES`** = **5**; admin Actions → Weather can raise/lower it, minimum **1** mile) during that window. NWS text/PoP classify rain vs thunder and supply PoP/temps, but cannot raise an alert alone (if HRRR check fails, falls back to NWS-only evaluation)
 - NWS kinds: forecast text matches rain/thunder keywords **or** PoP ≥ `WEATHER_POP_THRESHOLD` (50)
 - Same window: report **precipitation chance** (`pop_min`–`pop_max` %) and predicted **temp high/low** (°F) from NWS hourly periods
 - Same `HTTP_HEADERS` User-Agent required by NWS
@@ -178,8 +178,9 @@ A tree-level interaction gate enforces `interactions_enabled` and `setup_complet
 
 ### Poll loop
 
-- `discord.ext.tasks` every `CHECK_INTERVAL_MINUTES` (default 30)
-- Operational day starts at **7:00 AM CT**. Overnight (before 7 AM) the loop sleeps until 7:00 so the **first poll of the day** runs at that boundary; later polls continue on the interval
+- Tick every 1 minute; runs a live UOD fetch when the effective interval has elapsed (default **`CHECK_INTERVAL_MINUTES`** / **30**, admin-tunable in Actions → UOD update; minimum **15**)
+- Operational day starts at **7:00 AM CT**. Overnight (before 7 AM) the loop sleeps until 7:00 so the **first poll of the day** runs at that boundary, unless UOD **night slowdown** (19:00–07:00 CT → every **2 hours**) or **weather overclock** is active and currently applying
+- Optional UOD **weather overclock** (Actions): when stored weather threat has `expected_at`, poll every **5** minutes within **30** minutes of onset, every **2** minutes within **10** minutes before through **10** minutes after; returns to the normal/night rate after that window, or earlier once onset has arrived **and** a UOD change alert was sent for that episode
 - First successful fetch of the day seeds `first_uod_of_day` (no subscriber DMs for that baseline)
 - First successful fetch ever only seeds `last_known_uod` (no messages)
 - Later: if `src` differs from stored URL → update storage → fan-out embeds (`respect_sleeptime=True`; sleeptime guilds skipped) **and** DM UOD subscribers only if `src` ≠ `first_uod_of_day`
@@ -201,8 +202,8 @@ A tree-level interaction gate enforces `interactions_enabled` and `setup_complet
 
 ### Weather poll loop
 
-- Loop every `WEATHER_CHECK_MINUTES` (default 10)
-- Same 7:00 AM CT gate as UOD: overnight sleeps until 7:00 so the first weather poll of the day is at that boundary
+- Tick every 1 minute; runs a live fetch when the effective interval has elapsed (default **`WEATHER_CHECK_MINUTES`** / **10**, admin-tunable in Actions → Weather; minimum **5**). Optional **night slowdown** uses **60** minutes from **18:00–05:00 CT**
+- Same 7:00 AM CT gate as UOD: overnight sleeps until 7:00 so the first weather poll of the day is at that boundary, unless weather night slowdown is enabled and the current CT hour is inside 18:00–05:00
 - Live-fetch NWS hourly → evaluate next-2-hour window → update `last_weather_threat`
 - Rising-edge + sleeptime/daily catch-up: broadcast with `respect_sleeptime=True` on onset and while active so guilds leaving quiet hours or entering an allowed `weather_daily_days` weekday still get one alert; skip guilds already in `notified_guild_ids`. DM weather subscribers once per episode (`notified_user_ids`)
 - While threat remains active, refresh stored summary; do not re-post to already-notified guilds or re-DM already-notified users
@@ -261,9 +262,9 @@ There is **no** `CHANNEL_ID` env var. Channels are chosen with `/setup` per serv
 
 The local admin dashboard (`python admin_web.py`) requires `ADMIN_PASSWORD`. It binds to `127.0.0.1` by default; set `ADMIN_BIND=0.0.0.0` when running in Docker so the published port works. The listen port is set in `admin_port.py` (`ADMIN_PORT`, default **8765** — keep `EXPOSE` / compose port mapping in sync). Optional `ADMIN_SESSION_SECRET` overrides the Flask session signing key (otherwise derived from `ADMIN_PASSWORD`).
 
-Tabs: **Dashboard** (uptime, 24h action count, merged UOD, weather with flag/temp, usage graph), **Guild** (list with per-server 24h activity graphs + editors), **Subscriber** (list + block DMs + per-user usage), **Data** (`data/` tree browser), **Actions** (cache clears, forced UOD, Watching activity, radar refresh), **Logs** (live bot + website logs via SSE).
+Tabs: **Dashboard** (uptime, host/container RAM + `data/` volume disk usage, 24h action count, merged UOD, weather with flag/temp, usage graph), **Guild** (list with per-server 24h activity graphs + editors), **Subscriber** (list + block DMs + per-user usage), **Data** (`data/` tree browser), **Actions** (cache clears, UOD update + poll settings, Weather radar refresh + poll/range settings, Watching activity + optional 2h UOD/weather overrides), **Logs** (live bot + website logs via SSE).
 
-The dashboard shares `data/` with the bot. Discord-facing Actions enqueue into `data/admin_commands.json`; `PollingCog.check_admin_commands` (every 5s) applies them. Usage graphs read `data/metrics.jsonl` (successful channel/DM sends tagged `automated` vs `user`). Radar GIF cache is `data/cache/radar.gif` (written whenever `fetch_radar_map_gif` succeeds; used on Discord weather posts).
+The dashboard shares `data/` with the bot. Discord-facing Actions enqueue into `data/admin_commands.json`; `PollingCog.check_admin_commands` (every 5s) applies them. **Polling settings** (Actions → UOD update / Weather) persist in `bot_profile.json` and queue `apply_polling_settings` so the bot can fetch immediately on the next 1-minute tick. **Activity overrides** (Actions → Bot activity): optional checkboxes for UOD change (`Watching new UOD: {title}`) and weather onset (`Watching` the precip expected-start text). Each override lasts **2 hours**, then presence returns to the normal activity name. If both would apply, **UOD wins**. Usage graphs read `data/metrics.jsonl` (slash commands as `user`, plus channel/DM sends tagged `automated` vs `user`). Radar GIF cache is `data/cache/radar.gif` (written whenever `fetch_radar_map_gif` succeeds; used on Discord weather posts).
 
 Docker Compose runs the bot and admin as separate services sharing `./data`. Still run **only one** Discord bot process per token (local **or** the `discord-bot` service, not both).
 
