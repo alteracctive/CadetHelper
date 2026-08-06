@@ -35,11 +35,10 @@ from admin_state import (
     get_admin_command_results,
     get_bot_profile,
     list_data_tree,
-    radar_cache_meta,
     read_log_tail,
     save_bot_profile,
 )
-from config import configure_admin_file_logging
+from config import configure_admin_file_logging, format_ct_with_utc
 from metrics import usage_buckets
 from storage import WEEKDAY_NAMES
 
@@ -63,6 +62,7 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.secret_key = secret
     app.config["ADMIN_PASSWORD"] = password
+    app.jinja_env.filters["ct_time"] = format_ct_with_utc
 
     @app.context_processor
     def _inject_globals() -> dict[str, Any]:
@@ -117,7 +117,6 @@ def create_app() -> Flask:
         uod = storage.get_last_uod()
         first_uod = storage.get_first_uod_of_day()
         threat = storage.get_last_weather_threat()
-        radar = radar_cache_meta()
         usage = usage_buckets()
         return render_template(
             "dashboard.html",
@@ -126,9 +125,9 @@ def create_app() -> Flask:
             uod=uod,
             first_uod=first_uod,
             threat=threat,
-            radar=radar,
             guild_count=len(storage.list_guild_ids()),
             subscriber_count=len(storage.list_subscriber_profiles()),
+            action_count=int(usage.get("total") or 0),
             usage_json=json.dumps(usage),
         )
 
@@ -148,7 +147,15 @@ def create_app() -> Flask:
             cfg = storage.get_guild_config(gid)
             if cfg is None:
                 continue
-            rows.append({"guild_id": gid, **cfg})
+            usage = usage_buckets(guild_id=gid)
+            rows.append(
+                {
+                    "guild_id": gid,
+                    **cfg,
+                    "usage_json": json.dumps(usage),
+                    "action_count": int(usage.get("total") or 0),
+                }
+            )
         return render_template("guilds.html", nav_tab="guilds", guilds=rows)
 
     @app.get("/guilds/<int:guild_id>")

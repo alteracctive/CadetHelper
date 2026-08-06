@@ -384,6 +384,7 @@ class WeatherCog(commands.Cog):
             temp_low=threat.get("temp_low"),
             pop_max=threat.get("pop_max"),
             pop_min=threat.get("pop_min"),
+            expected_text=threat.get("expected_text"),
             gif_bytes=gif_bytes,
         )
         log.info(

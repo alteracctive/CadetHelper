@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -76,10 +77,55 @@ HTTP_HEADERS = {
     "Accept": "application/json",
 }
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-)
+_LOG_FORMAT = "%(asctime)s [%(levelname)s] %(message)s"
+
+
+class CentralTimeFormatter(logging.Formatter):
+    """Log timestamps in America/Chicago with a UTC clock note."""
+
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        ct = datetime.fromtimestamp(record.created, CENTRAL_TZ)
+        utc = datetime.fromtimestamp(record.created, timezone.utc)
+        # Prefer CST/CDT from the zone; fall back to "CT".
+        zone = ct.tzname() or "CT"
+        return (
+            f"{ct.strftime('%Y-%m-%d %H:%M:%S')} {zone} "
+            f"({utc.strftime('%Y-%m-%d %H:%M:%S')} UTC)"
+        )
+
+
+def format_ct_with_utc(value: str | datetime | None, *, empty: str = "—") -> str:
+    """Format a stored ISO timestamp (or datetime) as Central Time with UTC noted."""
+    if value is None or value == "":
+        return empty
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        raw = str(value).strip()
+        if not raw:
+            return empty
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return raw
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    ct = dt.astimezone(CENTRAL_TZ)
+    utc = dt.astimezone(timezone.utc)
+    zone = ct.tzname() or "CT"
+    return (
+        f"{ct.strftime('%Y-%m-%d %H:%M:%S')} {zone} "
+        f"({utc.strftime('%Y-%m-%d %H:%M:%S')} UTC)"
+    )
+
+
+def _log_formatter() -> CentralTimeFormatter:
+    return CentralTimeFormatter(_LOG_FORMAT)
+
+
+logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
+for _handler in logging.root.handlers:
+    _handler.setFormatter(_log_formatter())
 log = logging.getLogger("cadethelper")
 
 
@@ -99,9 +145,7 @@ def configure_bot_file_logging() -> None:
         backupCount=3,
         encoding="utf-8",
     )
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-    )
+    handler.setFormatter(_log_formatter())
     handler._cadethelper_bot_file = True  # type: ignore[attr-defined]
     log.addHandler(handler)
 
@@ -124,9 +168,13 @@ def configure_admin_file_logging() -> None:
         backupCount=3,
         encoding="utf-8",
     )
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-    )
+    handler.setFormatter(_log_formatter())
     handler._cadethelper_admin_file = True  # type: ignore[attr-defined]
     admin_log.addHandler(handler)
+    # Also echo admin logs to the admin process terminal with CT timestamps.
+    if not any(getattr(h, "_cadethelper_admin_console", False) for h in admin_log.handlers):
+        console = logging.StreamHandler()
+        console.setFormatter(_log_formatter())
+        console._cadethelper_admin_console = True  # type: ignore[attr-defined]
+        admin_log.addHandler(console)
     admin_log.propagate = False

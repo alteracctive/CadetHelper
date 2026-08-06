@@ -1405,6 +1405,19 @@ def get_last_weather_threat() -> dict[str, Any] | None:
     retrieved_at = raw.get("retrieved_at")
     if retrieved_at:
         out["retrieved_at"] = str(retrieved_at)
+    for key in ("temp_high", "temp_low", "pop_max", "pop_min"):
+        value = raw.get(key)
+        if isinstance(value, (int, float)):
+            out[key] = int(value)
+    flag = raw.get("flag")
+    if isinstance(flag, dict):
+        out["flag"] = flag
+    expected_at = raw.get("expected_at")
+    if expected_at:
+        out["expected_at"] = str(expected_at)
+    expected_text = raw.get("expected_text")
+    if isinstance(expected_text, str) and expected_text.strip():
+        out["expected_text"] = expected_text.strip()
     return out
 
 
@@ -1472,13 +1485,21 @@ def set_last_weather_threat(
     kinds: list[str] | None = None,
     summary: str = "",
     retrieved_at: str | None = None,
+    temp_high: int | None = None,
+    temp_low: int | None = None,
+    pop_max: int | None = None,
+    pop_min: int | None = None,
+    flag: dict[str, Any] | None = None,
+    expected_at: str | None = None,
+    expected_text: str | None = None,
 ) -> str:
     """Persist weather threat state. Returns the ISO-8601 UTC ``retrieved_at``.
 
     Clears ``notified_guild_ids`` and ``notified_user_ids`` when the threat is
     inactive or when a new onset begins (inactive → active). Preserves both
     lists while a threat stays active so sleeptime catch-up / DM dedupe can
-    avoid re-alerting.
+    avoid re-alerting. Optional NWS temp/PoP, Corps flag, and precip onset
+    timing are kept for the admin dashboard snapshot.
     """
     when = retrieved_at or _utc_now_iso()
     cleaned_kinds: list[str] = []
@@ -1494,7 +1515,7 @@ def set_last_weather_threat(
     else:
         notified = []
         notified_users = []
-    data["last_weather_threat"] = {
+    entry: dict[str, Any] = {
         "active": bool(active),
         "kinds": cleaned_kinds,
         "summary": summary,
@@ -1502,6 +1523,21 @@ def set_last_weather_threat(
         "notified_guild_ids": notified,
         "notified_user_ids": notified_users,
     }
+    if temp_high is not None:
+        entry["temp_high"] = int(temp_high)
+    if temp_low is not None:
+        entry["temp_low"] = int(temp_low)
+    if pop_max is not None:
+        entry["pop_max"] = int(pop_max)
+    if pop_min is not None:
+        entry["pop_min"] = int(pop_min)
+    if isinstance(flag, dict):
+        entry["flag"] = flag
+    if active and expected_at:
+        entry["expected_at"] = str(expected_at)
+    if active and isinstance(expected_text, str) and expected_text.strip():
+        entry["expected_text"] = expected_text.strip()
+    data["last_weather_threat"] = entry
     _save_global(data)
     return when
 

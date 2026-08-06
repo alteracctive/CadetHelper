@@ -327,6 +327,7 @@ async def send_weather_to_channel(
     temp_low: int | None = None,
     pop_max: int | None = None,
     pop_min: int | None = None,
+    expected_text: str | None = None,
     gif_bytes: bytes | None = None,
     guild_id: int | None = None,
     source: str = "user",
@@ -345,6 +346,7 @@ async def send_weather_to_channel(
         temp_low=temp_low,
         pop_max=pop_max,
         pop_min=pop_min,
+        expected_text=expected_text,
     )
     try:
         if gif_bytes:
@@ -377,6 +379,7 @@ async def send_weather_to_user(
     temp_low: int | None = None,
     pop_max: int | None = None,
     pop_min: int | None = None,
+    expected_text: str | None = None,
     gif_bytes: bytes | None = None,
     source: str = "user",
 ) -> bool:
@@ -395,6 +398,7 @@ async def send_weather_to_user(
         temp_low=temp_low,
         pop_max=pop_max,
         pop_min=pop_min,
+        expected_text=expected_text,
     )
     try:
         if gif_bytes:
@@ -433,6 +437,7 @@ async def broadcast_weather(
     temp_low: int | None = None,
     pop_max: int | None = None,
     pop_min: int | None = None,
+    expected_text: str | None = None,
     respect_sleeptime: bool = False,
     include_radar_gif: bool = True,
 ) -> int:
@@ -502,6 +507,7 @@ async def broadcast_weather(
             temp_low=temp_low,
             pop_max=pop_max,
             pop_min=pop_min,
+            expected_text=expected_text,
             gif_bytes=gif_bytes,
             guild_id=guild_id,
             source="automated" if respect_sleeptime else "user",
@@ -531,6 +537,7 @@ async def broadcast_weather(
             temp_low=temp_low,
             pop_max=pop_max,
             pop_min=pop_min,
+            expected_text=expected_text,
             gif_bytes=gif_bytes,
             source="automated" if respect_sleeptime else "user",
         )

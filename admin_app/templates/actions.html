@@ -28,7 +28,7 @@
 
 <div class="panel">
   <h2 style="margin-top:0">Refresh radar GIF</h2>
-  <p class="muted">Ask the bot to rebuild the campus HRRR GIF used on the Dashboard.</p>
+  <p class="muted">Ask the bot to rebuild the campus HRRR GIF used on weather posts.</p>
   <form method="post" action="{{ url_for('actions_refresh_radar') }}">
     <button type="submit">Refresh radar</button>
   </form>
@@ -45,17 +45,6 @@
   </form>
 </div>
 
-<div class="panel">
-  <h2 style="margin-top:0">Bot description</h2>
-  <form method="post" action="{{ url_for('actions_description') }}">
-    <label>
-      Application description
-      <textarea name="description" rows="4" maxlength="400">{{ profile.description }}</textarea>
-    </label>
-    <p><button type="submit">Update description</button></p>
-  </form>
-</div>
-
 {% if results %}
 <div class="panel">
   <h2 style="margin-top:0">Recent bot command results</h2>
@@ -63,7 +52,7 @@
     {% for r in results|reverse %}
     <li class="muted">
       <span class="badge {{ 'on' if r.ok else 'off' }}">{{ "ok" if r.ok else "fail" }}</span>
-      {{ r.id }} · {{ r.message }} · {{ r.finished_at }}
+      {{ r.id }} · {{ r.message }} · {{ r.finished_at|ct_time }}
     </li>
     {% endfor %}
   </ul>

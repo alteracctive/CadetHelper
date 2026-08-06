@@ -13,6 +13,7 @@ from threading import RLock
 from typing import Any, Literal
 
 from storage import DATA_DIR
+from config import CENTRAL_TZ
 
 Source = Literal["automated", "user"]
 
@@ -111,7 +112,7 @@ def usage_buckets(
 
     for i in range(bucket_count):
         start = window_start + timedelta(minutes=interval_minutes * i)
-        labels.append(start.astimezone(timezone.utc).strftime("%H:%M"))
+        labels.append(start.astimezone(CENTRAL_TZ).strftime("%H:%M"))
 
     since = window_start - _RETENTION  # unused; filter below
     del since
@@ -148,4 +149,5 @@ def usage_buckets(
         "user": user,
         "interval_minutes": interval_minutes,
         "hours": hours,
+        "total": sum(totals),
     }

@@ -1,12 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — CadetHelper Admin{% endblock %}
 {% block content %}
+<div class="dashboard-page">
 <h1>Dashboard</h1>
 
 <div class="chips">
   <div class="chip">
     <span class="label">Bot uptime</span>
     <span class="value">{{ uptime }}</span>
+  </div>
+  <div class="chip">
+    <span class="label">Actions (24h)</span>
+    <span class="value">{{ action_count }}</span>
   </div>
   <div class="chip">
     <span class="label">Guilds</span>
@@ -19,51 +24,65 @@
 </div>
 
 <div class="grid-2">
-  <div class="panel">
-    <h2 style="margin-top:0">Latest UOD</h2>
+  <div class="panel panel-compact">
+    <h2 style="margin-top:0">UOD</h2>
     {% if uod %}
-    <p><strong>{{ uod.title }}</strong></p>
-    <p class="muted">Retrieved {{ uod.retrieved_at or "—" }}</p>
-    {% if uod.src %}<p><img class="uod-thumb" src="{{ uod.src }}" alt="UOD"></p>{% endif %}
+    <p class="compact-line"><strong>Latest:</strong> {{ uod.title }}</p>
+    <p class="muted compact-line">Retrieved {{ uod.retrieved_at|ct_time }}</p>
     {% else %}
-    <p class="muted">No stored UOD yet.</p>
+    <p class="muted compact-line">No stored UOD yet.</p>
     {% endif %}
-  </div>
-  <div class="panel">
-    <h2 style="margin-top:0">First UOD of day</h2>
     {% if first_uod %}
-    <p><strong>{{ first_uod.title }}</strong></p>
-    <p class="muted">Day {{ first_uod.day_key or "—" }} · {{ first_uod.retrieved_at or "—" }}</p>
+    <p class="compact-line" style="margin-top:0.55rem"><strong>First of day:</strong> {{ first_uod.title }}</p>
+    <p class="muted compact-line">Day {{ first_uod.day_key or "—" }} · {{ first_uod.retrieved_at|ct_time }}</p>
     {% else %}
-    <p class="muted">Not seeded for the current operational day.</p>
+    <p class="muted compact-line" style="margin-top:0.55rem">First of day not seeded yet.</p>
+    {% endif %}
+  </div>
+  <div class="panel panel-compact">
+    <h2 style="margin-top:0">Weather</h2>
+    {% if threat %}
+    <p class="compact-line">
+      <span class="badge {{ 'on' if threat.active else 'off' }}">
+        {{ "Active" if threat.active else "Clear" }}
+      </span>
+      {% if threat.kinds %} · {{ threat.kinds|join(", ") }}{% endif %}
+    </p>
+    <p class="compact-line">{{ threat.summary or "" }}</p>
+    {% if threat.expected_text %}
+    <p class="compact-line"><strong>Timing:</strong> {{ threat.expected_text }}</p>
+    {% endif %}
+    {% set temp_low = threat.get('temp_low') %}
+    {% set temp_high = threat.get('temp_high') %}
+    <p class="compact-line">
+      <strong>Temp:</strong>
+      {% if temp_low is not none and temp_high is not none %}
+        {% if temp_low == temp_high %}{{ temp_low }}°F{% else %}{{ temp_low }}°F – {{ temp_high }}°F{% endif %}
+      {% elif temp_high is not none %}{{ temp_high }}°F
+      {% elif temp_low is not none %}{{ temp_low }}°F
+      {% else %}—{% endif %}
+    </p>
+    {% if threat.flag %}
+    <p class="compact-line">
+      <strong>Flag:</strong> {{ threat.flag.flag or "—" }}
+      {% if threat.flag.heat_index %} · HI {{ threat.flag.heat_index }}{% endif %}
+    </p>
+    {% if threat.flag.updated %}<p class="muted compact-line">{{ threat.flag.updated }}</p>{% endif %}
+    {% else %}
+    <p class="muted compact-line">No Corps flag data stored.</p>
+    {% endif %}
+    <p class="muted compact-line">Retrieved {{ threat.retrieved_at|ct_time }}</p>
+    {% else %}
+    <p class="muted compact-line">No weather threat state stored.</p>
     {% endif %}
   </div>
 </div>
 
-<div class="panel">
-  <h2 style="margin-top:0">Weather</h2>
-  {% if threat %}
-  <p>
-    <span class="badge {{ 'on' if threat.active else 'off' }}">
-      {{ "Active" if threat.active else "Clear" }}
-    </span>
-    {% if threat.kinds %} · {{ threat.kinds|join(", ") }}{% endif %}
-  </p>
-  <p>{{ threat.summary or "" }}</p>
-  <p class="muted">Retrieved {{ threat.retrieved_at or "—" }}</p>
-  {% else %}
-  <p class="muted">No weather threat state stored.</p>
-  {% endif %}
-  {% if radar %}
-  <p class="muted">Radar cache {{ radar.retrieved_at or "" }}</p>
-  <img class="radar-gif" src="{{ url_for('radar_gif') }}" alt="Campus radar forecast">
-  {% else %}
-  <p class="muted">No radar GIF cached. Queue a refresh from Actions after the bot is online.</p>
-  {% endif %}
+<div class="panel panel-compact">
+  <h2 style="margin-top:0">Usage (last 24h · 30 min · CT)</h2>
+  <div class="chart-wrap chart-wrap-sm">
+    <canvas class="usage-chart" height="70" data-usage='{{ usage_json|safe }}'></canvas>
+  </div>
 </div>
-
-<div class="panel">
-  <h2 style="margin-top:0">Usage (last 24h · 30 min buckets)</h2>
-  <canvas id="usage-chart" height="100" data-usage='{{ usage_json|safe }}'></canvas>
 </div>
 {% endblock %}

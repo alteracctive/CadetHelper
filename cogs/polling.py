@@ -293,6 +293,7 @@ class PollingCog(commands.Cog):
                 temp_low=threat.get("temp_low"),
                 pop_max=threat.get("pop_max"),
                 pop_min=threat.get("pop_min"),
+                expected_text=threat.get("expected_text"),
                 gif_bytes=gif_bytes,
                 guild_id=guild_id,
                 source="automated",
@@ -329,12 +330,23 @@ class PollingCog(commands.Cog):
         previous = storage.get_last_weather_threat()
         was_active = bool(previous and previous.get("active"))
 
+        weather_snapshot = {
+            "temp_high": threat.get("temp_high"),
+            "temp_low": threat.get("temp_low"),
+            "pop_max": threat.get("pop_max"),
+            "pop_min": threat.get("pop_min"),
+            "flag": threat.get("flag") if isinstance(threat.get("flag"), dict) else None,
+            "expected_at": threat.get("expected_at"),
+            "expected_text": threat.get("expected_text"),
+        }
+
         if not threat["active"]:
             storage.set_last_weather_threat(
                 active=False,
                 kinds=[],
                 summary=threat["summary"],
                 retrieved_at=threat["retrieved_at"],
+                **weather_snapshot,
             )
             if was_active:
                 log.info("Weather threat cleared for TAMU campus")
@@ -347,6 +359,7 @@ class PollingCog(commands.Cog):
             kinds=threat["kinds"],
             summary=threat["summary"],
             retrieved_at=threat["retrieved_at"],
+            **weather_snapshot,
         )
 
         if was_active:
@@ -371,6 +384,7 @@ class PollingCog(commands.Cog):
             temp_low=threat.get("temp_low"),
             pop_max=threat.get("pop_max"),
             pop_min=threat.get("pop_min"),
+            expected_text=threat.get("expected_text"),
             respect_sleeptime=True,
         )
         if sent:

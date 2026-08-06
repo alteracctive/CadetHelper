@@ -23,8 +23,8 @@
 </div>
 
 <div class="panel">
-  <h2 style="margin-top:0">Usage (last 24h)</h2>
-  <canvas id="usage-chart" height="100" data-usage='{{ usage_json|safe }}'></canvas>
+  <h2 style="margin-top:0">Usage (last 24h · CT)</h2>
+  <canvas class="usage-chart" height="100" data-usage='{{ usage_json|safe }}'></canvas>
 </div>
 
 {% if bus %}

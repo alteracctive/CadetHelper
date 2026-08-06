@@ -196,13 +196,16 @@ def evaluate_threat(
     *,
     now: datetime | None = None,
     local_precip: bool | None = None,
+    local_onset: datetime | None = None,
 ) -> dict[str, Any]:
     """Evaluate rain/thunder threat and temp/PoP range in the next N hours.
 
     Returns ``{active, kinds, summary, retrieved_at, temp_high, temp_low,
-    pop_max, pop_min}``. Temperatures are Fahrenheit when present on NWS hourly
-    periods. When ``local_precip`` is provided (IEM HRRR within threat radius),
-    ``active`` requires local reflectivity — NWS alone cannot raise an alert.
+    pop_max, pop_min, expected_at?, expected_text?}``. Temperatures are
+    Fahrenheit when present on NWS hourly periods. When ``local_precip`` is
+    provided (IEM HRRR within threat radius), ``active`` requires local
+    reflectivity — NWS alone cannot raise an alert. ``local_onset`` is the
+    first HRRR valid time with campus precip (used for “expected around…”).
     """
     now = now or datetime.now(timezone.utc)
     window_start = now
@@ -215,6 +218,7 @@ def evaluate_threat(
     summaries: list[str] = []
     temps: list[int] = []
     pops: list[int] = []
+    nws_onset: datetime | None = None
 
     for period in periods:
         start_raw = period.get("startTime")
@@ -242,6 +246,10 @@ def evaluate_threat(
         short = str(period.get("shortForecast") or "").strip()
         if short and short not in summaries:
             summaries.append(short)
+        # Earliest overlapping NWS precip/thunder period (already underway → now).
+        onset = start if start > now else now
+        if nws_onset is None or onset < nws_onset:
+            nws_onset = onset
 
     if local_precip is True:
         # Local HRRR reflectivity inside the threat radius — require for alerts.
@@ -254,6 +262,7 @@ def evaluate_threat(
             f"Precipitation indicated within {WEATHER_THREAT_RANGE_MILES:g} miles "
             f"of campus (HRRR)"
         )
+        expected_at = local_onset or nws_onset or now
     elif local_precip is False:
         kinds_list = []
         active = False
@@ -261,6 +270,7 @@ def evaluate_threat(
             f"No precipitation indicated within {WEATHER_THREAT_RANGE_MILES:g} miles "
             f"of campus in the next {window_label}"
         )
+        expected_at = None
     else:
         # Legacy / tests: NWS-only evaluation.
         kinds_list = sorted(matched_kinds)
@@ -270,8 +280,15 @@ def evaluate_threat(
             if kinds_list
             else f"No rain or thunder expected in the next {window_label}"
         )
+        expected_at = nws_onset if active else None
 
-    return {
+    expected_text = (
+        _format_precip_expected(expected_at, kinds_list, now=now)
+        if active and expected_at is not None
+        else None
+    )
+
+    out: dict[str, Any] = {
         "active": active,
         "kinds": kinds_list,
         "summary": summary,
@@ -282,6 +299,44 @@ def evaluate_threat(
         "pop_min": min(pops) if pops else None,
         "threat_range_miles": WEATHER_THREAT_RANGE_MILES,
     }
+    if expected_at is not None and active:
+        out["expected_at"] = expected_at.astimezone(timezone.utc).replace(
+            microsecond=0
+        ).isoformat()
+    if expected_text:
+        out["expected_text"] = expected_text
+    return out
+
+
+def _format_precip_expected(
+    expected_at: datetime | None,
+    kinds: list[str],
+    *,
+    now: datetime | None = None,
+) -> str | None:
+    """Human-readable when rain/thunder is expected on campus."""
+    if expected_at is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    if expected_at.tzinfo is None:
+        expected_at = expected_at.replace(tzinfo=timezone.utc)
+    if "thunder" in kinds and "rain" in kinds:
+        label = "Rain/thunder"
+    elif "thunder" in kinds:
+        label = "Thunder"
+    elif "rain" in kinds:
+        label = "Rain"
+    else:
+        label = "Precipitation"
+
+    # Within one HRRR step of now → treat as already arriving / underway.
+    if (expected_at - now).total_seconds() <= IEM_HRRR_STEP_MINUTES * 60:
+        return f"{label} expected now on campus"
+
+    ct = expected_at.astimezone(CENTRAL_TZ)
+    hour = ct.hour % 12 or 12
+    ampm = "AM" if ct.hour < 12 else "PM"
+    return f"{label} expected around {hour}:{ct.minute:02d} {ampm} CT"
 
 
 def _normalize_flag_key(name: str) -> str | None:
@@ -440,11 +495,15 @@ async def fetch_weather_threat() -> dict[str, Any]:
             log.exception("Failed to fetch Corps flag status")
             flag = None
         try:
-            local_precip = await _campus_hrrr_has_precip(session)
+            local_onset = await _campus_hrrr_precip_onset(session)
+            local_precip: bool | None = local_onset is not None
         except Exception:
             log.exception("Failed to check local HRRR precip; falling back to NWS-only")
+            local_onset = None
             local_precip = None
-    result = evaluate_threat(periods, local_precip=local_precip)
+    result = evaluate_threat(
+        periods, local_precip=local_precip, local_onset=local_onset
+    )
     result["flag"] = flag
     result["local_precip"] = local_precip
     return result
@@ -698,15 +757,18 @@ async def _load_hrrr_georef(
     return init, ul_x, ul_y, x_res, y_res
 
 
-async def _campus_hrrr_has_precip(
+async def _campus_hrrr_precip_onset(
     session: aiohttp.ClientSession,
     *,
     lat: float = TAMU_LAT,
     lon: float = TAMU_LON,
     range_miles: float = WEATHER_THREAT_RANGE_MILES,
     lookahead_minutes: int = WEATHER_LOOKAHEAD_MINUTES,
-) -> bool:
-    """True if HRRR forecast reflectivity appears inside ``range_miles`` of campus."""
+) -> datetime | None:
+    """First HRRR valid time with reflectivity inside ``range_miles`` of campus.
+
+    Returns ``None`` when no precip is indicated in the lookahead window.
+    """
     init, ul_x, ul_y, x_res, y_res = await _load_hrrr_georef(session)
     now = datetime.now(timezone.utc)
     forecast_mins = _hrrr_forecast_minutes(
@@ -740,13 +802,15 @@ async def _campus_hrrr_has_precip(
             y_res=y_res,
         )
         if _hrrr_crop_has_precip(crop):
+            valid_at = init + timedelta(minutes=fmin)
             log.info(
-                "HRRR precip within %.1f mi of campus at F%04d",
+                "HRRR precip within %.1f mi of campus at F%04d (%s)",
                 range_miles,
                 fmin,
+                valid_at.isoformat(),
             )
-            return True
-    return False
+            return valid_at
+    return None
 
 
 def _timestamp_font(size: int = 16) -> ImageFont.ImageFont:
@@ -1137,11 +1201,14 @@ def build_weather_embed(
     temp_low: int | None = None,
     pop_max: int | None = None,
     pop_min: int | None = None,
+    expected_text: str | None = None,
 ) -> discord.Embed:
     window = _forecast_window_label()
     if heading is None:
         heading = f"Weather Alert — Texas A&M · Next {window}"
     description = f"**Forecast for the next {window}**\n{summary}"
+    if expected_text:
+        description = f"{description}\n**{expected_text}**"
     pop_line = _format_pop_line(pop_max, pop_min)
     if pop_line:
         description = f"{description}\n{pop_line}"
@@ -1197,6 +1264,12 @@ def build_weather_show_embed(
             f"{threat.get('summary', f'No rain or thunder expected in the next {window}')}"
         )
 
+    expected_text = threat.get("expected_text")
+    if not isinstance(expected_text, str) or not expected_text.strip():
+        expected_text = None
+    else:
+        expected_text = expected_text.strip()
+
     pop_line = _format_pop_line(
         threat.get("pop_max") if isinstance(threat.get("pop_max"), int) else None,
         threat.get("pop_min") if isinstance(threat.get("pop_min"), int) else None,
@@ -1211,6 +1284,8 @@ def build_weather_show_embed(
         f"**Forecast for the next {window}**",
         threat_line,
     ]
+    if expected_text:
+        parts.append(f"**{expected_text}**")
     if pop_line:
         parts.append(pop_line)
     if temp_line:

@@ -6,7 +6,7 @@
   {% if not guilds %}
   <p class="muted">No guild config files yet.</p>
   {% else %}
-  <table>
+  <table class="guild-table">
     <thead>
       <tr>
         <th>Server</th>
@@ -14,7 +14,7 @@
         <th>Interactions</th>
         <th>UOD change</th>
         <th>Weather</th>
-        <th>Channels</th>
+        <th>Activity (24h)</th>
       </tr>
     </thead>
     <tbody>
@@ -30,10 +30,15 @@
         <td><span class="badge {{ 'on' if g.interactions_enabled else 'off' }}">{{ "on" if g.interactions_enabled else "off" }}</span></td>
         <td><span class="badge {{ 'on' if g.uod_change_enabled else 'off' }}">{{ "on" if g.uod_change_enabled else "off" }}</span></td>
         <td><span class="badge {{ 'on' if g.weather_enabled else 'off' }}">{{ "on" if g.weather_enabled else "off" }}</span></td>
-        <td class="muted">
-          def {{ g.channel_id or "—" }}<br>
-          uod {{ g.uod_channel_id or "—" }}<br>
-          wx {{ g.weather_channel_id or "—" }}
+        <td class="guild-activity-cell">
+          <div class="chart-wrap chart-wrap-mini">
+            <canvas
+              class="usage-chart"
+              data-compact="1"
+              data-usage='{{ g.usage_json|safe }}'
+            ></canvas>
+          </div>
+          <div class="muted guild-activity-total">{{ g.action_count }} total</div>
         </td>
       </tr>
       {% endfor %}
