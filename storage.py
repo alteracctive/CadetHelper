@@ -2,7 +2,7 @@
 
 Layout (under ``data/``):
 
-- ``global.json`` — shared state (``last_known_uod``, ``last_weather_threat``, ``first_uod_of_day``)
+- ``global.json`` — shared state (``last_known_uod``, ``last_weather_threat``, ``first_uod_of_day``, last UOD/weather poll stamps)
 - ``calendar.json`` — cached Corps calendar months (``months`` map)
 - ``calendar_keywords.json`` — system title→emoji keyword rules for calendar events
 - ``subscribers.json`` — global DM opt-ins (``uod`` / ``weather`` user id lists)
@@ -64,6 +64,8 @@ def _empty_global() -> dict[str, Any]:
         "last_known_uod": None,
         "last_weather_threat": None,
         "first_uod_of_day": None,
+        "last_uod_poll_at": None,
+        "last_weather_poll_at": None,
     }
 
 
@@ -185,6 +187,8 @@ def _load_global() -> dict[str, Any]:
         data.setdefault("last_known_uod", None)
         data.setdefault("last_weather_threat", None)
         data.setdefault("first_uod_of_day", None)
+        data.setdefault("last_uod_poll_at", None)
+        data.setdefault("last_weather_poll_at", None)
         return data
 
 
@@ -1384,6 +1388,37 @@ def _parse_notified_user_ids(raw: Any) -> list[int]:
     return _parse_user_id_list(raw)
 
 
+def _parse_poll_timestamp(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def get_last_poll_at(kind: str) -> datetime | None:
+    """UTC time of the last UOD or weather poll loop fetch, or None if unset."""
+    key = "last_uod_poll_at" if kind == "uod" else "last_weather_poll_at"
+    return _parse_poll_timestamp(_load_global().get(key))
+
+
+def set_last_poll_at(kind: str, when: datetime | None) -> None:
+    """Persist the last UOD or weather poll stamp (``None`` = due on next tick)."""
+    key = "last_uod_poll_at" if kind == "uod" else "last_weather_poll_at"
+    data = _load_global()
+    if when is None:
+        data[key] = None
+    else:
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        data[key] = when.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+    _save_global(data)
+
+
 def get_last_weather_threat() -> dict[str, Any] | None:
     """Return stored weather threat state, or None if unset/inactive."""
     raw = _load_global().get("last_weather_threat")
@@ -1420,6 +1455,11 @@ def get_last_weather_threat() -> dict[str, Any] | None:
     expected_text = raw.get("expected_text")
     if isinstance(expected_text, str) and expected_text.strip():
         out["expected_text"] = expected_text.strip()
+    if raw.get("confirm_pending"):
+        out["confirm_pending"] = True
+        first_seen = raw.get("confirm_first_seen_at")
+        if first_seen:
+            out["confirm_first_seen_at"] = str(first_seen)
     return out
 
 
@@ -1494,6 +1534,8 @@ def set_last_weather_threat(
     flag: dict[str, Any] | None = None,
     expected_at: str | None = None,
     expected_text: str | None = None,
+    confirm_pending: bool = False,
+    confirm_first_seen_at: str | None = None,
 ) -> str:
     """Persist weather threat state. Returns the ISO-8601 UTC ``retrieved_at``.
 
@@ -1502,6 +1544,10 @@ def set_last_weather_threat(
     lists while a threat stays active so sleeptime catch-up / DM dedupe can
     avoid re-alerting. Optional NWS temp/PoP, Corps flag, and precip onset
     timing are kept for the admin dashboard snapshot.
+
+    ``confirm_pending`` holds a first HRRR hit while waiting for a second
+    independent check (Actions → Weather double-check). ``active`` stays
+    False until that confirmation so automatic alerts do not fire yet.
     """
     when = retrieved_at or _utc_now_iso()
     cleaned_kinds: list[str] = []
@@ -1535,10 +1581,16 @@ def set_last_weather_threat(
         entry["pop_min"] = int(pop_min)
     if isinstance(flag, dict):
         entry["flag"] = flag
-    if active and expected_at:
+    store_timing = bool(active or confirm_pending)
+    if store_timing and expected_at:
         entry["expected_at"] = str(expected_at)
-    if active and isinstance(expected_text, str) and expected_text.strip():
+    if store_timing and isinstance(expected_text, str) and expected_text.strip():
         entry["expected_text"] = expected_text.strip()
+    if confirm_pending:
+        entry["confirm_pending"] = True
+        entry["confirm_first_seen_at"] = str(
+            confirm_first_seen_at or when
+        )
     data["last_weather_threat"] = entry
     _save_global(data)
     return when

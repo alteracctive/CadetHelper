@@ -131,6 +131,20 @@ a {
   line-height: 1.35;
 }
 
+.poll-eta {
+  margin-bottom: 0.45rem;
+}
+
+.poll-countdown {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.poll-countdown.is-due {
+  color: var(--maroon);
+}
+
 .chart-wrap {
   position: relative;
   width: 100%;

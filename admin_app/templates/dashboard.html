@@ -26,6 +26,12 @@
 <div class="grid-2">
   <div class="panel panel-compact">
     <h2 style="margin-top:0">UOD</h2>
+    <p class="compact-line poll-eta">
+      <strong>Next fetch:</strong>
+      <span class="poll-countdown js-poll-countdown{% if poll_eta.uod.remaining_seconds <= 0 %} is-due{% endif %}"
+            data-due-ms="{{ poll_eta.uod.due_ms }}">{{ poll_eta.uod.label }}</span>
+      <span class="muted"> · {{ poll_eta.uod.detail }}</span>
+    </p>
     {% if uod %}
     <p class="compact-line"><strong>Latest:</strong> {{ uod.title }}</p>
     <p class="muted compact-line">Retrieved {{ uod.retrieved_at|ct_time }}</p>
@@ -41,14 +47,23 @@
   </div>
   <div class="panel panel-compact">
     <h2 style="margin-top:0">Weather</h2>
+    <p class="compact-line poll-eta">
+      <strong>Next fetch:</strong>
+      <span class="poll-countdown js-poll-countdown{% if poll_eta.weather.remaining_seconds <= 0 %} is-due{% endif %}"
+            data-due-ms="{{ poll_eta.weather.due_ms }}">{{ poll_eta.weather.label }}</span>
+      <span class="muted"> · {{ poll_eta.weather.detail }}</span>
+    </p>
     {% if threat %}
     <p class="compact-line">
-      <span class="badge {{ 'on' if threat.active else 'off' }}">
-        {{ "Active" if threat.active else "Clear" }}
+      <span class="badge {{ 'on' if threat.active or threat.confirm_pending else 'off' }}">
+        {% if threat.active %}Active{% elif threat.confirm_pending %}Confirming{% else %}Clear{% endif %}
       </span>
       {% if threat.kinds %} · {{ threat.kinds|join(", ") }}{% endif %}
     </p>
     <p class="compact-line">{{ threat.summary or "" }}</p>
+    {% if threat.confirm_pending %}
+    <p class="muted compact-line">Waiting for a second HRRR check within 5 minutes before alerting.</p>
+    {% endif %}
     {% if threat.expected_text %}
     <p class="compact-line"><strong>Timing:</strong> {{ threat.expected_text }}</p>
     {% endif %}

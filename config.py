@@ -38,10 +38,13 @@ BUS_MAX_SUBSCRIPTIONS_PER_USER = 10
 BUS_MAP_OUTPUT_SIZE = 512
 BUS_MAP_MAX_TILES = 25  # OSM stitch budget when rendering a route map
 AGGIE_SPIRIT_BASE = "https://aggiespirit.ts.tamu.edu"
-WEATHER_LOOKAHEAD_MINUTES = 120  # rain/thunder + temp high/low window
+WEATHER_LOOKAHEAD_MINUTES = 120  # rain/thunder detection + temp high/low window
 WEATHER_POP_THRESHOLD = 50
 # Threat detection uses IEM HRRR reflectivity inside this radius of campus
 WEATHER_THREAT_RANGE_MILES = 5
+# Automatic alerts: two independent HRRR hits within this window (reduces brief false positives)
+WEATHER_CONFIRM_WINDOW_MINUTES = 5
+WEATHER_CONFIRM_GAP_MINUTES = 2  # wait at least this long between the two checks
 NWS_POINTS_URL = f"https://api.weather.gov/points/{TAMU_LAT},{TAMU_LON}"
 CORPS_WX_URL = "https://corpswx.dsaapps.tamu.edu/"
 # Iowa State IEM: NCEP HRRR simulated reflectivity forecast rasters (free, no key)
@@ -58,7 +61,9 @@ IEM_HRRR_MAX_MINUTE = 1080  # 18-hour forecast
 WEATHER_MAP_RANGE_MILES = 15
 WEATHER_MAP_BASE_ZOOM = 10  # OSM basemap detail
 WEATHER_MAP_OUTPUT_SIZE = 512
-# Radar loop GIF: IEM HRRR forecast (~2h ahead); blend 15-min steps to 5-min frames
+# Radar loop GIF: IEM HRRR forecast (~3h ahead); blend 15-min steps to 5-min frames
+# Detection/alerts still use WEATHER_LOOKAHEAD_MINUTES (2 hours).
+WEATHER_MAP_GIF_LOOKAHEAD_MINUTES = 180
 WEATHER_MAP_GIF_INTERVAL_MINUTES = 5
 WEATHER_MAP_GIF_FRAME_MS = 350
 OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"

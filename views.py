@@ -108,7 +108,7 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
         (
             "Opt-in rain/thunder alerts for Texas A&M main campus (NWS).\n\n"
             "**Anyone**\n"
-            "`/weather show` — live 2-hour outlook, Corps flag, and radar GIF\n"
+            "`/weather show` — live 2-hour outlook, Corps flag, and 3-hour radar GIF\n"
             "`/weather subscribe` — DM you on rain/thunder alerts "
             "(global across servers; requires `true`/`false`)\n"
             "`/subscriptions` — same weather toggle plus UOD/bus (also works in DMs)\n\n"

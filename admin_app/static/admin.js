@@ -96,8 +96,50 @@
     };
   }
 
+  function formatPollRemaining(totalSeconds) {
+    const seconds = Math.max(0, Math.floor(totalSeconds));
+    if (seconds <= 0) return "due now";
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
+    if (hours > 0) {
+      return `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+    return `${minutes}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function attachPollCountdowns() {
+    const els = document.querySelectorAll(".js-poll-countdown");
+    if (!els.length) return;
+    let reloadAt = null;
+    els.forEach((el) => {
+      const due = Number(el.getAttribute("data-due-ms"));
+      if (Number.isFinite(due) && due > Date.now() + 500) {
+        const candidate = due + 20000;
+        if (reloadAt == null || candidate < reloadAt) reloadAt = candidate;
+      }
+    });
+    function tick() {
+      const now = Date.now();
+      els.forEach((el) => {
+        const due = Number(el.getAttribute("data-due-ms"));
+        if (!Number.isFinite(due)) return;
+        const sec = Math.max(0, Math.floor((due - now) / 1000));
+        el.textContent = formatPollRemaining(sec);
+        el.classList.toggle("is-due", sec <= 0);
+      });
+      if (reloadAt != null && now >= reloadAt) {
+        reloadAt = null;
+        window.location.reload();
+      }
+    }
+    tick();
+    setInterval(tick, 1000);
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".usage-chart").forEach(renderUsageChart);
     document.querySelectorAll(".log-pane").forEach(attachLogStream);
+    attachPollCountdowns();
   });
 })();

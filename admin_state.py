@@ -32,6 +32,7 @@ WEATHER_NIGHT_START_HOUR = 18  # inclusive CT
 WEATHER_NIGHT_END_HOUR = 5  # exclusive CT (18:00 → 05:00 next day)
 MIN_WEATHER_THREAT_RANGE_MILES = 1
 DEFAULT_WEATHER_THREAT_RANGE_MILES = 5
+DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK = True
 
 MIN_UOD_POLL_MINUTES = 15
 DEFAULT_UOD_POLL_MINUTES = 30
@@ -59,6 +60,7 @@ def _empty_profile() -> dict[str, Any]:
         "weather_poll_minutes": DEFAULT_WEATHER_POLL_MINUTES,
         "weather_night_slowdown": False,
         "weather_threat_range_miles": DEFAULT_WEATHER_THREAT_RANGE_MILES,
+        "weather_confirm_double_check": DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK,
         "uod_poll_minutes": DEFAULT_UOD_POLL_MINUTES,
         "uod_night_slowdown": False,
         "uod_weather_overclock": False,
@@ -86,6 +88,11 @@ def _normalize_polling_fields(data: dict[str, Any]) -> dict[str, Any]:
             data.get("weather_threat_range_miles"),
             minimum=MIN_WEATHER_THREAT_RANGE_MILES,
             default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
+        ),
+        "weather_confirm_double_check": (
+            DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK
+            if data.get("weather_confirm_double_check") is None
+            else bool(data.get("weather_confirm_double_check"))
         ),
         "uod_poll_minutes": _clamp_int(
             data.get("uod_poll_minutes"),
@@ -284,6 +291,177 @@ def get_bot_profile() -> dict[str, Any]:
         return base
 
 
+def _format_countdown_label(remaining_seconds: int) -> str:
+    if remaining_seconds <= 0:
+        return "due now"
+    minutes, seconds = divmod(remaining_seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
+
+
+def _apply_overnight_poll_gate(
+    due: datetime,
+    *,
+    allow_overnight: bool,
+    now: datetime,
+) -> tuple[datetime, bool]:
+    """Push ``due`` to 7:00 AM CT when the overnight poll pause applies."""
+    from config import CENTRAL_TZ, POLLING_DAY_START_HOUR
+
+    if allow_overnight:
+        return due, False
+    ct_now = now.astimezone(CENTRAL_TZ)
+    if ct_now.hour >= POLLING_DAY_START_HOUR:
+        return due, False
+    gate = ct_now.replace(
+        hour=POLLING_DAY_START_HOUR,
+        minute=0,
+        second=0,
+        microsecond=0,
+    ).astimezone(timezone.utc)
+    if due < gate:
+        return gate, True
+    return due, False
+
+
+def _poll_eta_entry(
+    *,
+    last: datetime | None,
+    interval_minutes: int,
+    now: datetime,
+    allow_overnight: bool,
+    detail: str,
+) -> dict[str, Any]:
+    if last is None:
+        due = now
+    else:
+        due = last + timedelta(minutes=max(interval_minutes, 1))
+        if due < now:
+            due = now
+    due, gated = _apply_overnight_poll_gate(
+        due, allow_overnight=allow_overnight, now=now
+    )
+    remaining = max(0, int((due - now).total_seconds()))
+    if gated:
+        detail = "paused until 7:00 AM CT"
+    return {
+        "due_at": due.replace(microsecond=0).isoformat(),
+        "due_ms": int(due.timestamp() * 1000),
+        "remaining_seconds": remaining,
+        "interval_minutes": interval_minutes,
+        "detail": detail,
+        "label": _format_countdown_label(remaining),
+    }
+
+
+def poll_countdown_payload(
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Next UOD/weather fetch ETAs for the admin Dashboard timers."""
+    import storage
+    from config import WEATHER_CONFIRM_GAP_MINUTES, WEATHER_CONFIRM_WINDOW_MINUTES
+
+    now = now or datetime.now(timezone.utc)
+    settings = get_polling_settings()
+    threat = storage.get_last_weather_threat()
+    expected_at = (
+        threat.get("expected_at")
+        if isinstance(threat, dict) and threat.get("active")
+        else None
+    )
+    expected_str = expected_at if isinstance(expected_at, str) else None
+
+    uod_interval = uod_poll_interval_minutes(
+        settings, expected_at=expected_str, now=now
+    )
+    uod_night = bool(
+        settings.get("uod_night_slowdown")
+        and in_ct_hour_window(
+            now,
+            start_hour=UOD_NIGHT_START_HOUR,
+            end_hour=UOD_NIGHT_END_HOUR,
+        )
+    )
+    uod_overclock = (
+        uod_overclock_interval_minutes(expected_at=expected_str, now=now)
+        if settings.get("uod_weather_overclock")
+        else None
+    )
+    uod_overnight = uod_night or uod_overclock is not None
+    if uod_overclock is not None:
+        uod_detail = f"overclock · every {uod_interval} min"
+    elif uod_night:
+        uod_detail = f"night slowdown · every {uod_interval} min"
+    else:
+        uod_detail = f"every {uod_interval} min"
+
+    weather_interval = weather_poll_interval_minutes(settings, now=now)
+    weather_overnight = bool(
+        settings.get("weather_night_slowdown")
+        and in_ct_hour_window(
+            now,
+            start_hour=WEATHER_NIGHT_START_HOUR,
+            end_hour=WEATHER_NIGHT_END_HOUR,
+        )
+    )
+    if weather_overnight:
+        weather_detail = f"night slowdown · every {weather_interval} min"
+    else:
+        weather_detail = f"every {weather_interval} min"
+
+    uod_eta = _poll_eta_entry(
+        last=storage.get_last_poll_at("uod"),
+        interval_minutes=uod_interval,
+        now=now,
+        allow_overnight=uod_overnight,
+        detail=uod_detail,
+    )
+
+    weather_eta: dict[str, Any] | None = None
+    if (
+        settings.get("weather_confirm_double_check")
+        and isinstance(threat, dict)
+        and threat.get("confirm_pending")
+    ):
+        first_seen = _parse_iso_utc(
+            str(threat.get("confirm_first_seen_at") or "")
+        )
+        if first_seen is not None:
+            age = (now - first_seen).total_seconds()
+            window = WEATHER_CONFIRM_WINDOW_MINUTES * 60
+            gap = WEATHER_CONFIRM_GAP_MINUTES * 60
+            if age < window:
+                recheck_at = first_seen + timedelta(seconds=gap)
+                due = now if recheck_at <= now else recheck_at
+                remaining = max(0, int((due - now).total_seconds()))
+                weather_eta = {
+                    "due_at": due.replace(microsecond=0).isoformat(),
+                    "due_ms": int(due.timestamp() * 1000),
+                    "remaining_seconds": remaining,
+                    "interval_minutes": WEATHER_CONFIRM_GAP_MINUTES,
+                    "detail": "confirming · second check",
+                    "label": _format_countdown_label(remaining),
+                }
+
+    if weather_eta is None:
+        weather_eta = _poll_eta_entry(
+            last=storage.get_last_poll_at("weather"),
+            interval_minutes=weather_interval,
+            now=now,
+            allow_overnight=weather_overnight,
+            detail=weather_detail,
+        )
+
+    return {
+        "uod": uod_eta,
+        "weather": weather_eta,
+        "now_ms": int(now.timestamp() * 1000),
+    }
+
+
 def save_bot_profile(
     *,
     activity_name: str | None = None,
@@ -295,6 +473,7 @@ def save_bot_profile(
     weather_poll_minutes: int | None = None,
     weather_night_slowdown: bool | None = None,
     weather_threat_range_miles: int | None = None,
+    weather_confirm_double_check: bool | None = None,
     uod_poll_minutes: int | None = None,
     uod_night_slowdown: bool | None = None,
     uod_weather_overclock: bool | None = None,
@@ -329,6 +508,10 @@ def save_bot_profile(
                 weather_threat_range_miles,
                 minimum=MIN_WEATHER_THREAT_RANGE_MILES,
                 default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
+            )
+        if weather_confirm_double_check is not None:
+            current["weather_confirm_double_check"] = bool(
+                weather_confirm_double_check
             )
         if uod_poll_minutes is not None:
             current["uod_poll_minutes"] = _clamp_int(

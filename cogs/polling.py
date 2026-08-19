@@ -25,6 +25,8 @@ from config import (
     BUS_CHECK_SECONDS,
     CENTRAL_TZ,
     POLLING_DAY_START_HOUR,
+    WEATHER_CONFIRM_GAP_MINUTES,
+    WEATHER_CONFIRM_WINDOW_MINUTES,
     log,
 )
 from posting import (
@@ -106,14 +108,38 @@ async def wait_until_polling_window(*, allow_overnight: bool = False) -> None:
     await asyncio.sleep(max(delay, 1))
 
 
+def _parse_weather_confirm_first_seen(previous: dict | None) -> datetime | None:
+    """UTC time of the first unconfirmed HRRR hit, or None."""
+    if not isinstance(previous, dict) or not previous.get("confirm_pending"):
+        return None
+    raw = previous.get("confirm_first_seen_at")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 class PollingCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         # Track UOD change fan-out during a weather-overclock episode.
         self._uod_overclock_expected_key: str | None = None
         self._uod_overclock_change_sent: bool = False
-        self._last_uod_poll_at: datetime | None = None
-        self._last_weather_poll_at: datetime | None = None
+        self._last_uod_poll_at = storage.get_last_poll_at("uod")
+        self._last_weather_poll_at = storage.get_last_poll_at("weather")
+
+    def _record_poll(self, kind: str, when: datetime | None) -> None:
+        """Keep in-memory last-poll stamps in sync with ``global.json``."""
+        if kind == "uod":
+            self._last_uod_poll_at = when
+        else:
+            self._last_weather_poll_at = when
+        storage.set_last_poll_at(kind, when)
 
     def start_loops(self) -> None:
         if not self.check_uod.is_running():
@@ -230,10 +256,10 @@ class PollingCog(commands.Cog):
             uod = await fetch_uod()
         except Exception:
             log.exception("Failed to fetch UOD")
-            self._last_uod_poll_at = datetime.now(timezone.utc)
+            self._record_poll("uod", datetime.now(timezone.utc))
             return
 
-        self._last_uod_poll_at = datetime.now(timezone.utc)
+        self._record_poll("uod", datetime.now(timezone.utc))
         if not uod:
             return
 
@@ -467,26 +493,63 @@ class PollingCog(commands.Cog):
         """Rising-edge rain/thunder alerts for the next 2 hours at TAMU."""
         settings = get_polling_settings()
         interval = weather_poll_interval_minutes(settings)
-        if not self._poll_due(self._last_weather_poll_at, interval):
+        confirm_enabled = bool(settings.get("weather_confirm_double_check"))
+        previous = storage.get_last_weather_threat()
+        first_seen = _parse_weather_confirm_first_seen(previous)
+        recheck_due = False
+        now = datetime.now(timezone.utc)
+
+        if confirm_enabled and first_seen is not None:
+            age_sec = (now - first_seen).total_seconds()
+            if age_sec >= WEATHER_CONFIRM_WINDOW_MINUTES * 60:
+                prev = previous if isinstance(previous, dict) else {}
+                storage.set_last_weather_threat(
+                    active=False,
+                    kinds=[],
+                    summary=str(prev.get("summary") or ""),
+                    retrieved_at=(
+                        str(prev["retrieved_at"])
+                        if prev.get("retrieved_at")
+                        else None
+                    ),
+                    temp_high=prev.get("temp_high"),
+                    temp_low=prev.get("temp_low"),
+                    pop_max=prev.get("pop_max"),
+                    pop_min=prev.get("pop_min"),
+                    flag=prev.get("flag")
+                    if isinstance(prev.get("flag"), dict)
+                    else None,
+                    confirm_pending=False,
+                )
+                log.info(
+                    "Weather confirmation window expired without a second check"
+                )
+                first_seen = None
+            elif age_sec >= WEATHER_CONFIRM_GAP_MINUTES * 60:
+                recheck_due = True
+
+        if not recheck_due and not self._poll_due(self._last_weather_poll_at, interval):
             return
 
-        await wait_until_polling_window(
-            allow_overnight=self._weather_allow_overnight(settings)
-        )
-        interval = weather_poll_interval_minutes(settings)
-        if not self._poll_due(self._last_weather_poll_at, interval):
-            return
+        if not recheck_due:
+            await wait_until_polling_window(
+                allow_overnight=self._weather_allow_overnight(settings)
+            )
+            interval = weather_poll_interval_minutes(settings)
+            if not self._poll_due(self._last_weather_poll_at, interval):
+                return
 
         try:
             threat = await fetch_weather_threat()
         except Exception:
             log.exception("Failed to fetch weather threat")
-            self._last_weather_poll_at = datetime.now(timezone.utc)
+            self._record_poll("weather", datetime.now(timezone.utc))
             return
 
-        self._last_weather_poll_at = datetime.now(timezone.utc)
+        self._record_poll("weather", datetime.now(timezone.utc))
         previous = storage.get_last_weather_threat()
         was_active = bool(previous and previous.get("active"))
+        pending = bool(previous and previous.get("confirm_pending"))
 
         weather_snapshot = {
             "temp_high": threat.get("temp_high"),
@@ -504,12 +567,37 @@ class PollingCog(commands.Cog):
                 kinds=[],
                 summary=threat["summary"],
                 retrieved_at=threat["retrieved_at"],
+                confirm_pending=False,
                 **weather_snapshot,
             )
-            if was_active:
+            if pending:
+                log.info(
+                    "Weather confirmation failed (second check clear); "
+                    "treating as a false mixed signal"
+                )
+            elif was_active:
                 log.info("Weather threat cleared for TAMU campus")
             else:
                 log.info("Weather clear: %s", threat["summary"])
+            return
+
+        if confirm_enabled and not was_active and not pending:
+            storage.set_last_weather_threat(
+                active=False,
+                kinds=threat["kinds"],
+                summary=threat["summary"],
+                retrieved_at=threat["retrieved_at"],
+                confirm_pending=True,
+                confirm_first_seen_at=threat["retrieved_at"],
+                **weather_snapshot,
+            )
+            log.info(
+                "Weather threat candidate %s (%s); waiting for a second check "
+                "within %s minutes",
+                threat["kinds"],
+                threat["summary"],
+                WEATHER_CONFIRM_WINDOW_MINUTES,
+            )
             return
 
         retrieved_at = storage.set_last_weather_threat(
@@ -517,6 +605,7 @@ class PollingCog(commands.Cog):
             kinds=threat["kinds"],
             summary=threat["summary"],
             retrieved_at=threat["retrieved_at"],
+            confirm_pending=False,
             **weather_snapshot,
         )
 
@@ -527,11 +616,18 @@ class PollingCog(commands.Cog):
                 threat["summary"],
             )
         else:
-            log.info(
-                "Weather threat onset: %s (%s)",
-                threat["kinds"],
-                threat["summary"],
-            )
+            if pending:
+                log.info(
+                    "Weather threat confirmed after double-check: %s (%s)",
+                    threat["kinds"],
+                    threat["summary"],
+                )
+            else:
+                log.info(
+                    "Weather threat onset: %s (%s)",
+                    threat["kinds"],
+                    threat["summary"],
+                )
             await apply_weather_activity_override(self.bot, threat)
 
         # Rising-edge plus catch-up for guilds that were in sleeptime at onset.
@@ -705,8 +801,8 @@ class PollingCog(commands.Cog):
                 elif cmd_type == "apply_polling_settings":
                     # Clear last-poll stamps so the next 1-minute tick can run
                     # immediately under the new intervals when due.
-                    self._last_uod_poll_at = None
-                    self._last_weather_poll_at = None
+                    self._record_poll("uod", None)
+                    self._record_poll("weather", None)
                     settings = get_polling_settings()
                     uod_m = self._effective_uod_interval(settings)
                     weather_m = weather_poll_interval_minutes(settings)

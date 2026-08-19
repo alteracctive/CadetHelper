@@ -36,6 +36,7 @@ from config import (
     WEATHER_MAP_BASE_ZOOM,
     WEATHER_MAP_GIF_FRAME_MS,
     WEATHER_MAP_GIF_INTERVAL_MINUTES,
+    WEATHER_MAP_GIF_LOOKAHEAD_MINUTES,
     WEATHER_MAP_OUTPUT_SIZE,
     WEATHER_MAP_RANGE_MILES,
     WEATHER_POP_THRESHOLD,
@@ -1031,13 +1032,13 @@ async def fetch_radar_map_gif(
     lon: float = TAMU_LON,
     range_miles: float = WEATHER_MAP_RANGE_MILES,
 ) -> bytes:
-    """Build an animated GIF of campus radar for the next ~2 hours with CT timestamps.
+    """Build an animated GIF of campus radar for the next ~3 hours with CT timestamps.
 
     Uses Iowa State IEM NCEP HRRR simulated reflectivity forecast rasters (free,
     no API key). Frames start at the forecast minute valid “now” and step through
-    the lookahead window. Native HRRR steps are 15 minutes; mid-frames are blended
-    to the configured GIF interval. OSM is fetched once and composited under each
-    radar crop.
+    the GIF lookahead window (detection/alerts still use the 2-hour threat window).
+    Native HRRR steps are 15 minutes; mid-frames are blended to the configured GIF
+    interval. OSM is fetched once and composited under each radar crop.
     """
     tile_size = 256
     dlat, dlon = _miles_to_deg(lat, range_miles)
@@ -1084,7 +1085,7 @@ async def fetch_radar_map_gif(
         forecast_mins = _hrrr_forecast_minutes(
             init=init,
             now=now,
-            lookahead_minutes=WEATHER_LOOKAHEAD_MINUTES,
+            lookahead_minutes=WEATHER_MAP_GIF_LOOKAHEAD_MINUTES,
         )
         log.info(
             "IEM HRRR GIF init=%s minutes=%s..%s",

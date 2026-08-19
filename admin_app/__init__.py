@@ -38,6 +38,7 @@ from admin_state import (
     get_admin_command_results,
     get_bot_profile,
     list_data_tree,
+    poll_countdown_payload,
     read_log_tail,
     save_bot_profile,
 )
@@ -121,6 +122,7 @@ def create_app() -> Flask:
         first_uod = storage.get_first_uod_of_day()
         threat = storage.get_last_weather_threat()
         usage = usage_buckets()
+        poll_eta = poll_countdown_payload()
         return render_template(
             "dashboard.html",
             nav_tab="dashboard",
@@ -128,6 +130,7 @@ def create_app() -> Flask:
             uod=uod,
             first_uod=first_uod,
             threat=threat,
+            poll_eta=poll_eta,
             guild_count=len(storage.list_guild_ids()),
             subscriber_count=len(storage.list_subscriber_profiles()),
             action_count=int(usage.get("total") or 0),
@@ -608,22 +611,26 @@ def create_app() -> Flask:
             )
             return redirect(url_for("actions"))
         night = request.form.get("weather_night_slowdown") == "1"
+        confirm = request.form.get("weather_confirm_double_check") == "1"
         save_bot_profile(
             weather_poll_minutes=minutes,
             weather_threat_range_miles=range_miles,
             weather_night_slowdown=night,
+            weather_confirm_double_check=confirm,
         )
         cmd_id = enqueue_admin_command("apply_polling_settings")
         _log(
-            "Saved weather polling minutes=%s range=%s night=%s; queued %s",
+            "Saved weather polling minutes=%s range=%s night=%s confirm=%s; queued %s",
             minutes,
             range_miles,
             night,
+            confirm,
             cmd_id,
         )
         flash(
             f"Saved weather polling ({minutes} min, {range_miles} mi"
-            f"{'; night slowdown' if night else ''}).",
+            f"{'; night slowdown' if night else ''}"
+            f"{'; double-check confirm' if confirm else ''}).",
             "ok",
         )
         return redirect(url_for("actions"))

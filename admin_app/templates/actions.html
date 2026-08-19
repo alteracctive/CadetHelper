@@ -113,6 +113,10 @@
       <input type="checkbox" name="weather_night_slowdown" value="1" {% if profile.weather_night_slowdown %}checked{% endif %}>
       Night slowdown: poll every 1 hour from 18:00–05:00 CT
     </label>
+    <label class="check">
+      <input type="checkbox" name="weather_confirm_double_check" value="1" {% if profile.weather_confirm_double_check %}checked{% endif %}>
+      Confirm rain with two separate checks: do not send an automatic alert until HRRR still shows campus precip on a second fetch about 2 minutes later (both hits must fall within 5 minutes). Cuts brief “rain now” false positives.
+    </label>
     <p><button type="submit">Save weather polling</button></p>
   </form>
 </div>
