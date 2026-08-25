@@ -9,7 +9,47 @@ from discord.ext import commands
 import storage
 from cogs.errors import bot_manager_check, send_manage_guild_error
 from config import log
+from events import parse_calendar_keywords
 from views import CalendarAdminPanelView, CalendarPanelView
+
+_KEYWORD_CHOICE_LIMIT = 25
+
+
+def _calendar_keyword_choices(current: str) -> list[app_commands.Choice[str]]:
+    """Suggest configured calendar keywords; comma lists keep earlier terms."""
+    prefix = ""
+    fragment = current
+    if "," in current:
+        head, tail = current.rsplit(",", 1)
+        prefix = head.rstrip() + ", "
+        fragment = tail.strip()
+
+    selected = {part.casefold() for part in parse_calendar_keywords(prefix)}
+    fragment_l = fragment.casefold()
+    choices: list[app_commands.Choice[str]] = []
+    seen: set[str] = set()
+    for rule in storage.get_calendar_emoji_rules():
+        emoji = str(rule.get("emoji") or "").strip()
+        keywords = rule.get("keywords") if isinstance(rule.get("keywords"), list) else []
+        for raw in keywords:
+            text = str(raw).strip()
+            key = text.casefold()
+            if not text or key in seen or key in selected:
+                continue
+            if fragment_l and not (
+                key.startswith(fragment_l)
+                or any(word.startswith(fragment_l) for word in key.split())
+            ):
+                continue
+            seen.add(key)
+            value = f"{prefix}{text}"
+            if len(value) > 100:
+                continue
+            label = f"{emoji} {text}".strip() if emoji else text
+            choices.append(app_commands.Choice(name=label[:100], value=value))
+            if len(choices) >= _KEYWORD_CHOICE_LIMIT:
+                return choices
+    return choices
 
 
 class CalendarCog(commands.Cog):
@@ -20,13 +60,25 @@ class CalendarCog(commands.Cog):
         name="calendar",
         description="Browse Corps of Cadets events by month and day",
     )
-    async def calendar_command(self, interaction: discord.Interaction) -> None:
+    @app_commands.describe(
+        keywords=(
+            "Optional: only show events matching these keywords "
+            "(comma-separated; capitalization ignored)"
+        ),
+    )
+    async def calendar_command(
+        self,
+        interaction: discord.Interaction,
+        keywords: str | None = None,
+    ) -> None:
         await interaction.response.defer(ephemeral=True)
         guild_id = interaction.guild.id if interaction.guild else None
+        parsed = parse_calendar_keywords(keywords)
         try:
             embed, view = await CalendarPanelView.open_current_month(
                 user_id=interaction.user.id,
                 guild_id=guild_id,
+                keywords=parsed,
             )
         except Exception:
             log.exception("Failed to open /calendar")
@@ -37,6 +89,14 @@ class CalendarCog(commands.Cog):
             return
 
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+
+    @calendar_command.autocomplete("keywords")
+    async def calendar_keywords_autocomplete(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        return _calendar_keyword_choices(current)
 
     @app_commands.command(
         name="calendar_forced",

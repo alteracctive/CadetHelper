@@ -60,7 +60,7 @@ Invite the bot to a server, then run `/setup` (Manage Server or Bot Admin) to se
 | `/bus subscribe` | Anyone | Wizard: route → stop/direction → weekdays + CT time; DM next 3 ETAs |
 | `/bus unsubscribe` | Anyone | Remove one of your Aggie Spirit bus DM subscriptions |
 | `/bus_forced` | Manage Server or Bot Admin | Clear route/stop/map caches and re-fetch the route list |
-| `/calendar` | Anyone | Ephemeral Corps events calendar (month / day) |
+| `/calendar` | Anyone | Ephemeral Corps events calendar (month / day); optional `keywords` filter |
 | `/calendar_forced` | Manage Server or Bot Admin | Mark cached calendar months stale for refresh |
 | `/calendar_admin` | Manage Server or Bot Admin | Per-server calendar add / edit / remove |
 | `/help` | Anyone | Tabbed command list (General / UOD / Weather / Bus / Calendar / Admin / Debug) |

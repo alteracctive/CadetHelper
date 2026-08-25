@@ -40,6 +40,7 @@ from events import (
     day_button_page_count,
     day_buttons_for_month,
     display_emojis,
+    filter_events_by_keywords,
     get_guild_month_admin_events,
     get_guild_month_events,
     index_events_by_day,
@@ -151,7 +152,8 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
             "Corps events calendar (Central Time months; cached from the Tribe "
             "events API).\n\n"
             "**Anyone**\n"
-            "`/calendar` — browse Corps events by month and day\n\n"
+            "`/calendar` — browse Corps events by month and day "
+            "(optional `keywords` to show matching events only)\n\n"
             "**Manage Server** or **Bot Admin**\n"
             "`/calendar_admin` — add, edit, or remove events on **this server's** "
             "calendar (stored separately; does not change the Corps site)\n"
@@ -2061,6 +2063,7 @@ class CalendarPanelView(discord.ui.View):
         retrieved_at: str,
         selected_day: int | None = None,
         day_page: int = 0,
+        keywords: list[str] | None = None,
     ) -> None:
         super().__init__(timeout=300)
         self.user_id = user_id
@@ -2071,7 +2074,17 @@ class CalendarPanelView(discord.ui.View):
         self.retrieved_at = retrieved_at
         self.selected_day = selected_day
         self.day_page = day_page
+        self.keywords = list(keywords or [])
         self._rebuild()
+
+    def _month_embed(self) -> discord.Embed:
+        return build_calendar_month_embed(
+            self.year,
+            self.month,
+            self.by_day,
+            retrieved_at=self.retrieved_at,
+            keywords=self.keywords,
+        )
 
     @classmethod
     async def open_current_month(
@@ -2079,11 +2092,16 @@ class CalendarPanelView(discord.ui.View):
         *,
         user_id: int,
         guild_id: int | None,
+        keywords: list[str] | None = None,
     ) -> tuple[discord.Embed, CalendarPanelView]:
         now = datetime.now(CENTRAL_TZ)
         year, month = _clamp_calendar_month(now.year, now.month)
         return await cls.open_month(
-            user_id=user_id, guild_id=guild_id, year=year, month=month
+            user_id=user_id,
+            guild_id=guild_id,
+            year=year,
+            month=month,
+            keywords=keywords,
         )
 
     @classmethod
@@ -2094,10 +2112,13 @@ class CalendarPanelView(discord.ui.View):
         guild_id: int | None,
         year: int,
         month: int,
+        keywords: list[str] | None = None,
     ) -> tuple[discord.Embed, CalendarPanelView]:
         year, month = _clamp_calendar_month(year, month)
         events, retrieved_at = await get_guild_month_events(year, month, guild_id)
-        by_day = index_events_by_day(events, year, month)
+        by_day = index_events_by_day(
+            filter_events_by_keywords(events, keywords), year, month
+        )
         view = cls(
             user_id=user_id,
             guild_id=guild_id,
@@ -2105,13 +2126,9 @@ class CalendarPanelView(discord.ui.View):
             month=month,
             by_day=by_day,
             retrieved_at=retrieved_at,
+            keywords=keywords,
         )
-        return (
-            build_calendar_month_embed(
-                year, month, by_day, retrieved_at=retrieved_at
-            ),
-            view,
-        )
+        return view._month_embed(), view
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -2229,12 +2246,7 @@ class CalendarPanelView(discord.ui.View):
         self.day_page = (self.day_page + 1) % page_count
         self._rebuild()
         if self.selected_day is None:
-            embed = build_calendar_month_embed(
-                self.year,
-                self.month,
-                self.by_day,
-                retrieved_at=self.retrieved_at,
-            )
+            embed = self._month_embed()
         else:
             embed = build_calendar_day_embed(
                 self.year,
@@ -2249,12 +2261,7 @@ class CalendarPanelView(discord.ui.View):
         self.selected_day = None
         self._rebuild()
         await interaction.response.edit_message(
-            embed=build_calendar_month_embed(
-                self.year,
-                self.month,
-                self.by_day,
-                retrieved_at=self.retrieved_at,
-            ),
+            embed=self._month_embed(),
             view=self,
         )
 
@@ -2280,15 +2287,15 @@ class CalendarPanelView(discord.ui.View):
 
         self.year = year
         self.month = month
-        self.by_day = index_events_by_day(events, year, month)
+        self.by_day = index_events_by_day(
+            filter_events_by_keywords(events, self.keywords), year, month
+        )
         self.retrieved_at = retrieved_at
         self.selected_day = None
         self.day_page = 0
         self._rebuild()
         await interaction.edit_original_response(
-            embed=build_calendar_month_embed(
-                year, month, self.by_day, retrieved_at=retrieved_at
-            ),
+            embed=self._month_embed(),
             view=self,
         )
 

@@ -59,6 +59,53 @@ def _title_matches_keyword(title: str, keyword: str) -> bool:
     return bool(_keyword_pattern(keyword).search(title))
 
 
+def parse_calendar_keywords(raw: str | None) -> list[str]:
+    """Split a `/calendar keywords` value on commas (phrases like Corps Run stay intact)."""
+    if not raw:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        keyword = part.strip()
+        if not keyword:
+            continue
+        key = keyword.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(keyword)
+    return out
+
+
+def _title_matches_filter_keyword(title: str, keyword: str) -> bool:
+    """Case-insensitive title match for `/calendar keywords`.
+
+    Uses the same word-boundary rules as emoji keywords, and also allows a
+    substring match when the term is at least 3 characters (so ``exam`` hits
+    ``Exams``).
+    """
+    if _title_matches_keyword(title, keyword):
+        return True
+    key = keyword.strip().casefold()
+    return len(key) >= 3 and key in title.casefold()
+
+
+def filter_events_by_keywords(
+    events: list[CorpsEvent],
+    keywords: list[str] | None,
+) -> list[CorpsEvent]:
+    """Keep events whose titles match any keyword (case-insensitive)."""
+    if not keywords:
+        return list(events)
+    return [
+        event
+        for event in events
+        if any(
+            _title_matches_filter_keyword(event.title, keyword) for keyword in keywords
+        )
+    ]
+
+
 @dataclass(frozen=True)
 class CorpsEvent:
     id: int
@@ -519,11 +566,19 @@ def day_buttons_for_month(
     return days[start : start + DAY_BUTTONS_PER_PAGE]
 
 
+def _format_keyword_filter(keywords: list[str]) -> str:
+    return ", ".join(f"**{keyword}**" for keyword in keywords)
+
+
 def _event_day_list(
     month: int,
     by_day: dict[int, list[CorpsEvent]],
+    *,
+    keywords: list[str] | None = None,
 ) -> str:
     if not by_day:
+        if keywords:
+            return f"_No events this month matching {_format_keyword_filter(keywords)}._"
         return "_No events this month._"
     lines: list[str] = []
     for day in sorted(by_day):
@@ -555,12 +610,17 @@ def build_calendar_month_embed(
     by_day: dict[int, list[CorpsEvent]],
     *,
     retrieved_at: str | datetime | None = None,
+    keywords: list[str] | None = None,
 ) -> discord.Embed:
     month_name = calendar.month_name[month]
+    filter_line = ""
+    if keywords:
+        filter_line = f"**Filtered by:** {_format_keyword_filter(keywords)}\n\n"
     description = (
+        f"{filter_line}"
         f"{_mini_calendar(year, month, set(by_day))}\n"
         f"**Events** (tap a day button below for details)\n"
-        f"{_event_day_list(month, by_day)}"
+        f"{_event_day_list(month, by_day, keywords=keywords)}"
     )
     embed = widen_embed(
         discord.Embed(

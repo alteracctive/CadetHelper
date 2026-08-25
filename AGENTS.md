@@ -19,6 +19,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `events.py` | Tribe Events REST fetch + calendar month/day embeds |
 | `weather.py` | NWS hourly fetch + rain/thunder threat detection + Corps flag status + IEM HRRR forecast radar GIF + embeds |
 | `bus.py` | Aggie Spirit (Ride Systems) routes/stops/next ETAs + bus DM embed |
+| `certs/InCommonRSAOVSSLCA3.pem` | InCommon intermediate for Aggie Spirit TLS (server omits the chain) |
 | `posting.py` | Channel resolve/permissions, send + broadcast (UOD + weather channels and DM subscribers) |
 | `embeds.py` | Shared embed helpers (e.g. widen layout) |
 | `views.py` | Ephemeral UI panels (`/setup` wizard, `/uod daily`, `/uod auto`, `/weather daily`, `/weather auto`, `/sleeptime`, `/help` tabs, `/subscriptions`, `/calendar`, `/bus eta`, `/bus map`, `/bus subscribe`, `/bus unsubscribe`) |
@@ -72,7 +73,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 - Fields used: `id`, `title`, `url`, `all_day`, `start_date`, `end_date` (timezone `America/Chicago`)
 - Same `HTTP_HEADERS` User-Agent as UOD; no login/SSO
 - Cached per month in `data/calendar.json` under `months["YYYY-MM"]` = `{ "retrieved_at": "<ISO-8601 UTC>", "events": [ ... ] }`. Fresh cache (age < `CALENDAR_CACHE_DAYS`, default **4**) is served to all users; the next request after expiry re-fetches Tribe and updates storage. Buttons only for days that have events (rows 0–3, max 20; when more than 20 event days, show 19 + a **More** cycle button). Previous/Next/Close[/Back] always on the bottom row. Empty days appear in the text calendar only; event days are bold in the mini-calendar
-- Event keyword emojis (list lines + day button labels; multiple shown when several apply): stored in `data/calendar_keywords.json` and editable under Actions → Calendar. Defaults: 🏈 (`vs` / `at` / `Texas A&M`), 🏃 (`Corps Run`), 🎉 (`holiday`), 🫡 (`review` / `Silver Taps`), 📚 (`Reading Day` / `exam`/`exams`)
+- Event keyword emojis (list lines + day button labels; multiple shown when several apply): stored in `data/calendar_keywords.json` and editable under Actions → Calendar. Defaults: 🏈 (`vs` / `at` / `Texas A&M`), 🏃 (`Corps Run`), 🎉 (`holiday`), 🫡 (`review` / `Silver Taps`), 📚 (`Reading Day` / `exam`/`exams`). `/calendar` accepts optional `keywords` (comma-separated, case-insensitive) to show only matching event titles; Previous/Next keep the filter
 - Browseable range: January 2025 through December 2028 (`CALENDAR_MIN_*` / `CALENDAR_MAX_*`); Previous/Next disabled at the edges
 - Per-guild overlays (`data/guild_calendars/<guild_id>.json`): `hidden_ids` (Corps events removed for that server), `overrides` (`title` / `emoji` for Corps events), `custom` (server-only events with date + name + optional emoji). Applied only when viewing `/calendar` in that guild. Managed via `/calendar_admin`
 
@@ -93,6 +94,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 ### Data source (bus / Aggie Spirit)
 
 - Live tracker: `https://aggiespirit.ts.tamu.edu/` (Ride Systems MyRide; **no official public API**)
+- TLS: the host sends only the leaf cert (issuer **InCommon RSA OV SSL CA 3**). OpenSSL in Docker fails with `unable to get local issuer certificate` unless that intermediate is in the trust store. `bus.py` loads `certs/InCommonRSAOVSSLCA3.pem` into the session SSL context (verification stays on; do not set `ssl=False`)
 - Auth (anonymous CSRF, not login/SSO): `GET /RouteMap` → cookie `.MyRide.RequestVerificationToken` + base64-decoded third arg of `RouteMap.init(...)` as `RequestVerificationToken` header; same `HTTP_HEADERS` User-Agent
 - Routes/directions: `POST /RouteMap/GetBaseData/`
 - Stops for a route direction: `POST /RouteMap/GetPatternPaths/` (`routeKeys[]`)
@@ -150,7 +152,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `/ping` | Anyone | Ephemeral latency check (WebSocket + round-trip) |
 | `/link` | Anyone | Ephemeral Corps links: [cadets.tamu.edu](https://cadets.tamu.edu/) and [corpsapps.tamu.edu](https://corpsapps.tamu.edu/) |
 | `/uptime` | Anyone | Ephemeral how long the bot process has been online (duration + start time) |
-| `/calendar` | Anyone | Ephemeral Corps events calendar. Month overview with buttons for event days only; click a day for details; Previous/Next month; Close. Serves cached month data from `calendar.json` when younger than 4 days; otherwise live-fetches Tribe and updates cache. Central Time months; browseable Jan 2025–Dec 2028 |
+| `/calendar` | Anyone | Ephemeral Corps events calendar. Month overview with buttons for event days only; click a day for details; Previous/Next month; Close. Optional `keywords` (comma-separated, case-insensitive) limits the view to matching titles and stays applied while browsing months. Serves cached month data from `calendar.json` when younger than 4 days; otherwise live-fetches Tribe and updates cache. Central Time months; browseable Jan 2025–Dec 2028 |
 | `/calendar_forced` | Manage Server or Bot Admin | Marks all cached calendar months stale (`retrieved_at` far in the past). Does not fetch immediately; the next `/calendar` (or month navigation) for those months re-fetches from Tribe and updates `calendar.json` |
 | `/calendar_admin` | Manage Server or Bot Admin | Ephemeral panel to add / edit / remove events for **this server only** (month navigator; select event; Add/Edit modals; Remove hides Corps events or deletes custom ones). Stored in `data/guild_calendars/<guild_id>.json` |
 | `/uod show` | Anyone | Shows the **stored** UOD embed privately to the requester (ephemeral). Does **not** hit WordPress |
@@ -248,7 +250,7 @@ A tree-level interaction gate enforces `interactions_enabled` and `setup_complet
 ### Embed contract (calendar)
 
 - Month title: `Corps Calendar — {Month} {Year}`
-- Description: text mini-calendar (ANSI code block; event days bold) + bullet list of event days/titles (one line per event)
+- Description: optional **Filtered by** line when `/calendar keywords` is set; text mini-calendar (ANSI code block; event days bold) + bullet list of event days/titles (one line per event)
 - Day title: `Events on {Mon DD, YYYY}` with linked event titles and all-day / time labels
 - Color: Aggie maroon `0x500000`
 - Footer + timestamp: `Retrieved` from cached/fetched `retrieved_at`
