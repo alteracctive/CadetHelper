@@ -652,9 +652,8 @@ class PollingCog(commands.Cog):
     @tasks.loop(seconds=BUS_CHECK_SECONDS)
     async def check_bus(self) -> None:
         """DM scheduled Aggie Spirit ETA alerts (no overnight gate)."""
-        # Monday 07:00 CT week roll: drop last week's route list so the next
-        # /bus subscribe live-fetches and re-caches.
-        storage.invalidate_stale_bus_routes_cache()
+        # Monday 07:00 CT week roll: drop last week's drawn route maps.
+        storage.invalidate_stale_bus_map_cache()
 
         now = datetime.now(CENTRAL_TZ)
         weekday = now.weekday()

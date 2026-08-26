@@ -56,7 +56,7 @@ class BusCog(commands.Cog):
 
     @bus.command(
         name="eta",
-        description="Check the next 3 Aggie Spirit ETAs at a stop right now",
+        description="Check the next 3 Aggie Spirit ETAs and live buses at a stop",
     )
     async def bus_eta(self, interaction: discord.Interaction) -> None:
         routes = await self._load_routes_ephemeral(interaction)
@@ -153,49 +153,45 @@ class BusCog(commands.Cog):
 
     @app_commands.command(
         name="bus_forced",
-        description="Clear Aggie Spirit route/stop/map caches and re-fetch routes",
+        description="Clear cached Aggie Spirit route maps and live-fetch routes",
     )
     @bot_manager_check()
     async def bus_forced_command(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
 
-        cleared = storage.clear_bus_caches()
+        maps_removed = storage.clear_bus_map_cache()
         try:
-            routes = await get_routes(force_refresh=True)
+            routes = await get_routes()
         except Exception:
-            log.exception("Failed to force-refresh Aggie Spirit routes")
+            log.exception("Failed to live-fetch Aggie Spirit routes")
             await interaction.followup.send(
-                "Cleared bus caches, but could not re-fetch Aggie Spirit routes. "
-                "Try again later; the next `/bus` command will retry.",
+                "Cleared cached route maps, but could not fetch Aggie Spirit "
+                "routes. Try again later.",
                 ephemeral=True,
             )
             return
 
         log.info(
-            "Bus caches refreshed by %s: routes=%s patterns_cleared=%s "
+            "Bus maps cleared and routes live-fetched by %s: "
             "maps_removed=%s route_count=%s",
             interaction.user,
-            cleared["routes_cleared"],
-            cleared["patterns_cleared"],
-            cleared["maps_removed"],
+            maps_removed,
             len(routes),
         )
-        maps = cleared["maps_removed"]
         map_bit = (
             ""
-            if maps == 0
+            if maps_removed == 0
             else (
-                f", {maps} map file"
-                if maps == 1
-                else f", {maps} map files"
+                f", {maps_removed} map file"
+                if maps_removed == 1
+                else f", {maps_removed} map files"
             )
         )
         await interaction.followup.send(
-            f"Cleared Aggie Spirit caches "
-            f"(route list, stop/path data{map_bit}) and re-fetched "
+            f"Cleared cached Aggie Spirit route maps{map_bit} and fetched "
             f"**{len(routes)}** route"
-            f"{'' if len(routes) == 1 else 's'}. "
-            "Stop and map caches refill the next time someone opens a route.",
+            f"{'' if len(routes) == 1 else 's'} from the tracker. "
+            "Maps redraw the next time someone opens a route.",
             ephemeral=True,
         )
 

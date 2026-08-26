@@ -34,7 +34,6 @@ TAMU_LON = -96.3365
 WEATHER_CHECK_MINUTES = 10
 BUS_CHECK_SECONDS = 60  # Aggie Spirit DM subscription schedule poll
 BUS_MAX_SUBSCRIPTIONS_PER_USER = 10
-# Route/stop/map caches roll at Monday ``POLLING_DAY_START_HOUR`` CT; next use refetches.
 BUS_MAP_OUTPUT_SIZE = 512
 BUS_MAP_MAX_TILES = 25  # OSM stitch budget when rendering a route map
 AGGIE_SPIRIT_BASE = "https://aggiespirit.ts.tamu.edu"

@@ -1070,23 +1070,79 @@ async def fetch_pattern_paths(route_key: str) -> dict[str, dict[str, Any]]:
     return directions
 
 
-async def get_route_patterns(route_key: str) -> dict[str, dict[str, Any]]:
-    """Return pattern directions for a route, using the weekly cache when present."""
-    cached = storage.get_bus_pattern_cache(route_key)
-    if cached is not None:
-        directions = cached.get("directions") or {}
-        if isinstance(directions, dict) and directions:
-            log.info(
-                "Using cached Aggie Spirit stops/path for route %s (%s direction(s))",
-                route_key[:8],
-                len(directions),
-            )
-            return directions
+def _load_cached_map(
+    route_key: str, direction_key: str
+) -> tuple[bytes | None, dict[str, Any] | None]:
+    map_bytes = storage.get_bus_map_png(route_key, direction_key)
+    meta = storage.get_bus_map_meta(route_key, direction_key)
+    if map_bytes is not None and meta is not None:
+        log.info(
+            "Using cached bus map for route %s direction %s",
+            route_key[:8],
+            direction_key[:8],
+        )
+        return map_bytes, meta
+    return None, None
 
+
+async def _render_and_cache_map(
+    route_key: str,
+    direction_key: str,
+    *,
+    direction: dict[str, Any],
+    line_color: str | None = None,
+) -> tuple[bytes | None, dict[str, Any] | None]:
+    stops_raw = [s for s in (direction.get("stops") or []) if isinstance(s, dict)]
+    try:
+        rendered = await render_route_map_png(
+            path=list(direction.get("path") or []),
+            stops=stops_raw,
+            line_color=line_color,
+        )
+    except Exception:
+        log.exception(
+            "Failed to render bus map for route %s direction %s",
+            route_key[:8],
+            direction_key[:8],
+        )
+        rendered = None
+    if not rendered:
+        return None, None
+    map_bytes, meta = rendered
+    storage.set_bus_map_png(route_key, direction_key, map_bytes, meta=meta)
+    log.info(
+        "Cached bus map for route %s direction %s (%s bytes)",
+        route_key[:8],
+        direction_key[:8],
+        len(map_bytes),
+    )
+    return map_bytes, meta
+
+
+async def _stops_and_rendered_map(
+    route_key: str,
+    direction_key: str,
+    *,
+    line_color: str | None = None,
+) -> tuple[list[BusStop], bytes | None, dict[str, Any] | None]:
+    """Live-fetch stops; reuse the weekly cached map PNG when present."""
     directions = await fetch_pattern_paths(route_key)
-    week_key = storage.bus_routes_week_key()
-    storage.set_bus_pattern_cache(route_key, directions, week_key=week_key)
-    return directions
+    direction = directions.get(direction_key) or {}
+    stops = [
+        BusStop(
+            code=str(s.get("code") or ""),
+            name=str(s.get("name") or s.get("code") or ""),
+        )
+        for s in (direction.get("stops") or [])
+        if isinstance(s, dict) and s.get("code")
+    ]
+
+    map_bytes, meta = _load_cached_map(route_key, direction_key)
+    if map_bytes is None or meta is None:
+        map_bytes, meta = await _render_and_cache_map(
+            route_key, direction_key, direction=direction, line_color=line_color
+        )
+    return stops, map_bytes, meta
 
 
 async def get_stops_and_map(
@@ -1095,47 +1151,49 @@ async def get_stops_and_map(
     *,
     line_color: str | None = None,
 ) -> tuple[list[BusStop], bytes | None]:
-    """Stops + route-map PNG for a direction (weekly cache for both)."""
-    directions = await get_route_patterns(route_key)
-    direction = directions.get(direction_key) or {}
-    stops_raw = direction.get("stops") or []
-    stops = [
-        BusStop(
-            code=str(s.get("code") or ""),
-            name=str(s.get("name") or s.get("code") or ""),
-        )
-        for s in stops_raw
-        if isinstance(s, dict) and s.get("code")
-    ]
-
-    map_bytes = storage.get_bus_map_png(route_key, direction_key)
-    meta = storage.get_bus_map_meta(route_key, direction_key)
-    if map_bytes is None or meta is None:
-        try:
-            rendered = await render_route_map_png(
-                path=list(direction.get("path") or []),
-                stops=[s for s in stops_raw if isinstance(s, dict)],
-                line_color=line_color,
-            )
-        except Exception:
-            log.exception(
-                "Failed to render bus map for route %s direction %s",
-                route_key[:8],
-                direction_key[:8],
-            )
-            rendered = None
-        if rendered:
-            map_bytes, meta = rendered
-            storage.set_bus_map_png(
-                route_key, direction_key, map_bytes, meta=meta
-            )
-            log.info(
-                "Cached bus map for route %s direction %s (%s bytes)",
-                route_key[:8],
-                direction_key[:8],
-                len(map_bytes),
-            )
+    """Live stops + weekly-cached (or freshly drawn) route-map PNG."""
+    stops, map_bytes, _meta = await _stops_and_rendered_map(
+        route_key, direction_key, line_color=line_color
+    )
     return stops, map_bytes
+
+
+async def _vehicles_on_map(
+    route_key: str,
+    direction_key: str,
+    map_bytes: bytes | None,
+    meta: dict[str, Any] | None,
+) -> tuple[bytes | None, list[BusVehicle]]:
+    try:
+        vehicles = await fetch_vehicles(route_key)
+    except Exception:
+        log.exception("Failed to fetch live vehicles for route %s", route_key[:8])
+        vehicles = []
+    filtered = [
+        v
+        for v in vehicles
+        if not v.is_ghost and (not v.direction_key or v.direction_key == direction_key)
+    ]
+    if map_bytes is None or meta is None:
+        return map_bytes, filtered
+    live = overlay_vehicles_on_map(map_bytes, meta, filtered)
+    return (live or map_bytes), filtered
+
+
+async def get_stops_and_live_map(
+    route_key: str,
+    direction_key: str,
+    *,
+    line_color: str | None = None,
+) -> tuple[list[BusStop], bytes | None, list[BusVehicle]]:
+    """Live stops + weekly-cached map with live vehicles overlaid."""
+    stops, map_bytes, meta = await _stops_and_rendered_map(
+        route_key, direction_key, line_color=line_color
+    )
+    live_bytes, vehicles = await _vehicles_on_map(
+        route_key, direction_key, map_bytes, meta
+    )
+    return stops, live_bytes, vehicles
 
 
 def _parse_vehicles(payload: Any, *, route_key: str) -> list[BusVehicle]:
@@ -1310,52 +1368,29 @@ async def get_live_route_map(
     *,
     line_color: str | None = None,
 ) -> tuple[bytes | None, list[BusVehicle]]:
-    """Static route map (cached) with live vehicles for ``direction_key`` overlaid."""
-    _stops, map_bytes = await get_stops_and_map(
-        route_key, direction_key, line_color=line_color
-    )
-    meta = storage.get_bus_map_meta(route_key, direction_key)
-    try:
-        vehicles = await fetch_vehicles(route_key)
-    except Exception:
-        log.exception("Failed to fetch live vehicles for route %s", route_key[:8])
-        vehicles = []
-
-    filtered = [
-        v
-        for v in vehicles
-        if not v.is_ghost and (not v.direction_key or v.direction_key == direction_key)
-    ]
-
-    if map_bytes is None:
-        return None, filtered
-    if meta is None:
-        # Old cache without projection — re-render so we can overlay.
-        directions = await get_route_patterns(route_key)
+    """Weekly-cached route map with live vehicles for ``direction_key`` overlaid."""
+    map_bytes, meta = _load_cached_map(route_key, direction_key)
+    if map_bytes is None or meta is None:
+        directions = await fetch_pattern_paths(route_key)
         direction = directions.get(direction_key) or {}
-        try:
-            rendered = await render_route_map_png(
-                path=list(direction.get("path") or []),
-                stops=[s for s in (direction.get("stops") or []) if isinstance(s, dict)],
-                line_color=line_color,
-            )
-        except Exception:
-            log.exception("Failed to re-render map for live overlay")
-            rendered = None
-        if rendered:
-            map_bytes, meta = rendered
-            storage.set_bus_map_png(route_key, direction_key, map_bytes, meta=meta)
-        else:
-            return map_bytes, filtered
-
-    live = overlay_vehicles_on_map(map_bytes, meta, filtered)
-    return (live or map_bytes), filtered
+        map_bytes, meta = await _render_and_cache_map(
+            route_key, direction_key, direction=direction, line_color=line_color
+        )
+    return await _vehicles_on_map(route_key, direction_key, map_bytes, meta)
 
 
 async def fetch_stops(route_key: str, direction_key: str) -> list[BusStop]:
-    """Ordered stops for one route direction (uses weekly pattern cache)."""
-    stops, _map = await get_stops_and_map(route_key, direction_key)
-    return stops
+    """Ordered stops for one route direction (live GetPatternPaths)."""
+    directions = await fetch_pattern_paths(route_key)
+    direction = directions.get(direction_key) or {}
+    return [
+        BusStop(
+            code=str(s.get("code") or ""),
+            name=str(s.get("name") or s.get("code") or ""),
+        )
+        for s in (direction.get("stops") or [])
+        if isinstance(s, dict) and s.get("code")
+    ]
 
 
 def _parse_departures(payload: dict[str, Any], *, limit: int = 3) -> list[BusDeparture]:
@@ -1391,48 +1426,6 @@ def quote_component(value: str) -> str:
     return quote(value, safe="")
 
 
-def route_to_dict(route: BusRoute) -> dict[str, Any]:
-    return {
-        "key": route.key,
-        "short_name": route.short_name,
-        "name": route.name,
-        "directions": [
-            {
-                "key": dkey,
-                "name": dname,
-                "destination": dest,
-            }
-            for dkey, dname, dest in route.directions
-        ],
-    }
-
-
-def route_from_dict(raw: dict[str, Any]) -> BusRoute | None:
-    key = str(raw.get("key") or "")
-    if not key:
-        return None
-    directions: list[tuple[str, str, str]] = []
-    for entry in raw.get("directions") or []:
-        if not isinstance(entry, dict):
-            continue
-        dkey = str(entry.get("key") or "")
-        if not dkey:
-            continue
-        directions.append(
-            (
-                dkey,
-                str(entry.get("name") or "Direction"),
-                str(entry.get("destination") or ""),
-            )
-        )
-    return BusRoute(
-        key=key,
-        short_name=str(raw.get("short_name") or ""),
-        name=str(raw.get("name") or "Route"),
-        directions=tuple(directions),
-    )
-
-
 async def fetch_routes() -> list[BusRoute]:
     """Live-fetch Aggie Spirit routes and their inbound/outbound directions."""
     client = AggieSpiritClient()
@@ -1445,42 +1438,9 @@ async def fetch_routes() -> list[BusRoute]:
     return routes
 
 
-async def get_routes(*, force_refresh: bool = False) -> list[BusRoute]:
-    """Return routes for `/bus subscribe`, using the weekly cache when fresh.
-
-    Cache is keyed by Monday 07:00 CT week (see ``storage.bus_routes_week_key``).
-    A miss or ``force_refresh`` live-fetches and writes ``data/bus_routes.json``.
-    """
-    if not force_refresh:
-        cached = storage.get_bus_routes_cache()
-        if cached is not None:
-            routes: list[BusRoute] = []
-            for raw in cached.get("routes") or []:
-                if not isinstance(raw, dict):
-                    continue
-                route = route_from_dict(raw)
-                if route is not None:
-                    routes.append(route)
-            if routes:
-                log.info(
-                    "Using cached Aggie Spirit routes (%s) for week %s",
-                    len(routes),
-                    cached.get("week_key"),
-                )
-                return routes
-
-    routes = await fetch_routes()
-    week_key = storage.bus_routes_week_key()
-    storage.set_bus_routes_cache(
-        [route_to_dict(r) for r in routes],
-        week_key=week_key,
-    )
-    log.info(
-        "Cached %s Aggie Spirit routes for week %s",
-        len(routes),
-        week_key,
-    )
-    return routes
+async def get_routes() -> list[BusRoute]:
+    """Live-fetch Aggie Spirit routes for `/bus` commands."""
+    return await fetch_routes()
 
 
 async def fetch_next_departures(
@@ -1534,6 +1494,8 @@ def build_bus_eta_embed(
     departures: list[BusDeparture],
     retrieved_at: datetime | None = None,
     include_unsubscribe_hint: bool = True,
+    vehicle_count: int | None = None,
+    attach_map: bool = False,
 ) -> discord.Embed:
     """Embed listing the next few bus ETAs for a stop."""
     when = retrieved_at or datetime.now(timezone.utc)
@@ -1554,6 +1516,17 @@ def build_bus_eta_embed(
         f"Stop: **{stop_name}** (`{stop_code}`)\n\n"
         f"**Next buses**\n{eta_block}"
     )
+    if vehicle_count is not None:
+        if vehicle_count:
+            description += (
+                f"\n\n**{vehicle_count}** live bus"
+                f"{'es' if vehicle_count != 1 else ''} on this direction "
+                "(blue markers)."
+            )
+        else:
+            description += (
+                "\n\n_No live buses reported for this direction right now._"
+            )
     if include_unsubscribe_hint:
         description += "\n\nUse `/bus unsubscribe` to stop these DMs."
     embed = discord.Embed(
@@ -1563,6 +1536,8 @@ def build_bus_eta_embed(
         timestamp=when,
     )
     embed.set_footer(text="Retrieved · Aggie Spirit")
+    if attach_map:
+        embed.set_image(url="attachment://live_bus_map.png")
     return widen_embed(embed)
 
 

@@ -474,13 +474,10 @@ def create_app() -> Flask:
     @app.post("/actions/clear-bus")
     @login_required
     def actions_clear_bus():
-        result = storage.clear_bus_caches()
-        _log("Cleared bus caches: %s", result)
+        removed = storage.clear_bus_map_cache()
+        _log("Cleared bus map cache: maps_removed=%s", removed)
         flash(
-            "Cleared bus caches: "
-            f"routes={result.get('routes_cleared')} "
-            f"patterns={result.get('patterns_cleared')} "
-            f"maps_removed={result.get('maps_removed')}",
+            f"Cleared {removed} cached route map{'s' if removed != 1 else ''}.",
             "ok",
         )
         return redirect(url_for("actions"))

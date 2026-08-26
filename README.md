@@ -57,9 +57,11 @@ Invite the bot to a server, then run `/setup` (Manage Server or Bot Admin) to se
 | `/uod subscribe` | Anyone | Opt in/out of UOD change DMs (global; `enabled` required) |
 | `/weather show` | Anyone | Live campus outlook, flag, and radar GIF loop |
 | `/weather subscribe` | Anyone | Opt in/out of weather alert DMs (global; `enabled` required) |
+| `/bus eta` | Anyone | Wizard: route → stop; next 3 ETAs plus live route map with bus positions |
+| `/bus map` | Anyone | Wizard: route → live bus positions on the route map |
 | `/bus subscribe` | Anyone | Wizard: route → stop/direction → weekdays + CT time; DM next 3 ETAs |
 | `/bus unsubscribe` | Anyone | Remove one of your Aggie Spirit bus DM subscriptions |
-| `/bus_forced` | Manage Server or Bot Admin | Clear route/stop/map caches and re-fetch the route list |
+| `/bus_forced` | Manage Server or Bot Admin | Clear cached route maps and live-fetch the Aggie Spirit route list |
 | `/calendar` | Anyone | Ephemeral Corps events calendar (month / day); optional `keywords` filter |
 | `/calendar_forced` | Manage Server or Bot Admin | Mark cached calendar months stale for refresh |
 | `/calendar_admin` | Manage Server or Bot Admin | Per-server calendar add / edit / remove |
@@ -75,5 +77,5 @@ Invite the bot to a server, then run `/setup` (Manage Server or Bot Admin) to se
 - Channels are per server; there is no `CHANNEL_ID` environment variable
 - Default channel applies to all auto messages; UOD and weather may override it
 - UOD and weather sources are global (one Corps UOD, one campus point)
-- Runtime state: `data/global.json` (UOD + weather), `data/calendar.json` (Corps events cache), `data/subscribers.json` (UOD/weather DM opt-ins), `data/bus_subscriptions.json` (Aggie Spirit DM schedules), `data/bus_routes.json` + `data/bus_patterns.json` + `data/bus_maps/` (weekly Aggie Spirit route/stop/map caches), `data/guild_calendars/<guild_id>.json` (per-server calendar overlays), and `data/guilds/<guild_id>.json` per server (gitignored)
+- Runtime state: `data/global.json` (UOD + weather), `data/calendar.json` (Corps events cache), `data/subscribers.json` (UOD/weather DM opt-ins), `data/bus_subscriptions.json` (Aggie Spirit DM schedules), `data/bus_maps/` (weekly route-map PNGs), `data/guild_calendars/<guild_id>.json` (per-server calendar overlays), and `data/guilds/<guild_id>.json` per server (gitignored)
 - Do not commit `.env` or real tokens

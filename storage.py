@@ -7,9 +7,7 @@ Layout (under ``data/``):
 - ``calendar_keywords.json`` — system title→emoji keyword rules for calendar events
 - ``subscribers.json`` — global DM opt-ins (``uod`` / ``weather`` user id lists)
 - ``bus_subscriptions.json`` — global Aggie Spirit DM schedules (route/stop/time per user)
-- ``bus_routes.json`` — cached Aggie Spirit route list for the current week (Monday 07:00 CT)
-- ``bus_patterns.json`` — cached per-route stops/paths for the current week (lazy-filled)
-- ``bus_maps/`` — cached route-map PNGs for the current week (lazy-filled)
+- ``bus_maps/`` — cached Aggie Spirit route-map PNGs for the current week (Monday 07:00 CT)
 - ``guild_calendars/<guild_id>.json`` — per-server calendar overlays (hides / edits / custom events)
 - ``guilds/<guild_id>.json`` — per-server channel/schedule/toggles
 
@@ -37,8 +35,6 @@ CALENDAR_PATH = DATA_DIR / "calendar.json"
 CALENDAR_KEYWORDS_PATH = DATA_DIR / "calendar_keywords.json"
 SUBSCRIBERS_PATH = DATA_DIR / "subscribers.json"
 BUS_SUBSCRIPTIONS_PATH = DATA_DIR / "bus_subscriptions.json"
-BUS_ROUTES_PATH = DATA_DIR / "bus_routes.json"
-BUS_PATTERNS_PATH = DATA_DIR / "bus_patterns.json"
 BUS_MAPS_DIR = DATA_DIR / "bus_maps"
 GUILD_CALENDARS_DIR = DATA_DIR / "guild_calendars"
 GUILDS_DIR = DATA_DIR / "guilds"
@@ -79,14 +75,6 @@ def _empty_subscribers() -> dict[str, Any]:
 
 def _empty_bus_subscriptions() -> dict[str, Any]:
     return {"subscriptions": []}
-
-
-def _empty_bus_routes() -> dict[str, Any]:
-    return {"week_key": None, "retrieved_at": None, "routes": []}
-
-
-def _empty_bus_patterns() -> dict[str, Any]:
-    return {"week_key": None, "routes": {}}
 
 
 def _utc_now_iso() -> str:
@@ -1925,8 +1913,8 @@ def set_bus_subscription_last_fire(subscription_id: str, minute_key: str) -> Non
         _save_bus_subscriptions(data)
 
 
-def bus_routes_week_key(now: datetime | None = None) -> str:
-    """Monday date (YYYY-MM-DD) for the current bus-routes cache week.
+def bus_maps_week_key(now: datetime | None = None) -> str:
+    """Monday date (YYYY-MM-DD) for the current bus-map cache week.
 
     The week rolls at Monday ``POLLING_DAY_START_HOUR`` CT (default 7:00 AM).
     Times before that boundary still belong to the previous Monday's week.
@@ -1947,154 +1935,6 @@ def bus_routes_week_key(now: datetime | None = None) -> str:
     if current < week_start:
         monday = monday - timedelta(days=7)
     return monday.date().isoformat()
-
-
-def _load_bus_routes() -> dict[str, Any]:
-    with _lock:
-        data = _read_json(BUS_ROUTES_PATH)
-        if data is None:
-            data = _empty_bus_routes()
-        week_key = data.get("week_key")
-        data["week_key"] = str(week_key) if week_key else None
-        retrieved = data.get("retrieved_at")
-        data["retrieved_at"] = str(retrieved) if retrieved else None
-        routes = data.get("routes")
-        data["routes"] = routes if isinstance(routes, list) else []
-        if not BUS_ROUTES_PATH.exists():
-            _atomic_write(BUS_ROUTES_PATH, data)
-        return data
-
-
-def _save_bus_routes(data: dict[str, Any]) -> None:
-    with _lock:
-        payload = {
-            "week_key": data.get("week_key"),
-            "retrieved_at": data.get("retrieved_at"),
-            "routes": data.get("routes") if isinstance(data.get("routes"), list) else [],
-        }
-        _atomic_write(BUS_ROUTES_PATH, payload)
-
-
-def get_bus_routes_cache() -> dict[str, Any] | None:
-    """Return cached route payload for the **current** week, or None if stale/empty.
-
-    Shape: ``{ "week_key", "retrieved_at", "routes": [ ... ] }``.
-    """
-    data = _load_bus_routes()
-    routes = data.get("routes") or []
-    if not routes:
-        return None
-    if data.get("week_key") != bus_routes_week_key():
-        return None
-    return {
-        "week_key": data["week_key"],
-        "retrieved_at": data.get("retrieved_at"),
-        "routes": list(routes),
-    }
-
-
-def set_bus_routes_cache(routes: list[dict[str, Any]], *, week_key: str | None = None) -> str:
-    """Persist serialized Aggie Spirit routes for ``week_key`` (default: current week)."""
-    key = week_key or bus_routes_week_key()
-    when = _utc_now_iso()
-    _save_bus_routes(
-        {
-            "week_key": key,
-            "retrieved_at": when,
-            "routes": list(routes),
-        }
-    )
-    return when
-
-
-def clear_bus_routes_cache() -> bool:
-    """Wipe the cached route list. Returns True if anything was cleared."""
-    data = _load_bus_routes()
-    if not data.get("routes") and not data.get("week_key"):
-        return False
-    _save_bus_routes(_empty_bus_routes())
-    return True
-
-
-def clear_bus_patterns_cache() -> bool:
-    """Wipe cached stops/paths for all routes. Returns True if anything was cleared."""
-    data = _load_bus_patterns()
-    if not data.get("week_key") and not (data.get("routes") or {}):
-        return False
-    _save_bus_patterns(_empty_bus_patterns())
-    return True
-
-
-def clear_bus_caches() -> dict[str, Any]:
-    """Wipe route list, stop/path, and map PNG caches unconditionally.
-
-    Used by ``/bus_forced``. Returns
-    ``{"routes_cleared": bool, "patterns_cleared": bool, "maps_removed": int}``.
-    """
-    routes_cleared = clear_bus_routes_cache()
-    patterns_cleared = clear_bus_patterns_cache()
-    maps_removed = _clear_bus_maps(keep_week=None)
-    log.info(
-        "Cleared Aggie Spirit caches (routes=%s patterns=%s maps_removed=%s)",
-        routes_cleared,
-        patterns_cleared,
-        maps_removed,
-    )
-    return {
-        "routes_cleared": routes_cleared,
-        "patterns_cleared": patterns_cleared,
-        "maps_removed": maps_removed,
-    }
-
-
-def invalidate_stale_bus_routes_cache() -> bool:
-    """Clear route/stop/map caches when their week_key is older than the current week.
-
-    Called from the bus poll so Monday 07:00 CT rolls the caches without waiting
-    for a subscribe. Returns True if anything was cleared.
-    """
-    current = bus_routes_week_key()
-    cleared = False
-
-    data = _load_bus_routes()
-    week_key = data.get("week_key")
-    if week_key or (data.get("routes") or []):
-        if week_key != current:
-            _save_bus_routes(_empty_bus_routes())
-            log.info(
-                "Cleared stale Aggie Spirit route cache (was week %s, now %s)",
-                week_key,
-                current,
-            )
-            cleared = True
-
-    if invalidate_stale_bus_patterns_cache(current_week=current):
-        cleared = True
-    return cleared
-
-
-def _load_bus_patterns() -> dict[str, Any]:
-    with _lock:
-        data = _read_json(BUS_PATTERNS_PATH)
-        if data is None:
-            data = _empty_bus_patterns()
-        week_key = data.get("week_key")
-        data["week_key"] = str(week_key) if week_key else None
-        routes = data.get("routes")
-        data["routes"] = routes if isinstance(routes, dict) else {}
-        if not BUS_PATTERNS_PATH.exists():
-            _atomic_write(BUS_PATTERNS_PATH, data)
-        return data
-
-
-def _save_bus_patterns(data: dict[str, Any]) -> None:
-    with _lock:
-        routes = data.get("routes") if isinstance(data.get("routes"), dict) else {}
-        payload = {
-            "week_key": data.get("week_key"),
-            "routes": routes,
-        }
-        _atomic_write(BUS_PATTERNS_PATH, payload)
 
 
 def _bus_map_path(week_key: str, route_key: str, direction_key: str) -> Path:
@@ -2135,76 +1975,34 @@ def _clear_bus_maps(*, keep_week: str | None = None) -> int:
     return removed
 
 
-def invalidate_stale_bus_patterns_cache(*, current_week: str | None = None) -> bool:
-    """Clear per-route stop/path cache + map PNGs when the week rolls."""
-    current = current_week or bus_routes_week_key()
-    data = _load_bus_patterns()
-    week_key = data.get("week_key")
-    routes = data.get("routes") or {}
-    if not week_key and not routes:
-        _clear_bus_maps(keep_week=current)
-        return False
-    if week_key == current:
-        _clear_bus_maps(keep_week=current)
-        return False
-    _save_bus_patterns(_empty_bus_patterns())
+def invalidate_stale_bus_map_cache() -> int:
+    """Drop map PNGs whose week folder is not the current Monday-07:00 CT week.
+
+    Called from the bus poll so Monday 07:00 CT rolls the cache without waiting
+    for a map view. Returns the number of PNG files removed.
+    """
+    current = bus_maps_week_key()
     removed = _clear_bus_maps(keep_week=current)
-    log.info(
-        "Cleared stale Aggie Spirit stop/map cache (was week %s, now %s; maps removed=%s)",
-        week_key,
-        current,
-        removed,
-    )
-    return True
+    if removed:
+        log.info(
+            "Cleared stale Aggie Spirit map cache (kept week %s, removed %s PNG(s))",
+            current,
+            removed,
+        )
+    return removed
 
 
-def get_bus_pattern_cache(route_key: str) -> dict[str, Any] | None:
-    """Return cached pattern payload for ``route_key`` in the current week, or None."""
-    data = _load_bus_patterns()
-    if data.get("week_key") != bus_routes_week_key():
-        return None
-    routes = data.get("routes") or {}
-    entry = routes.get(str(route_key))
-    if not isinstance(entry, dict):
-        return None
-    directions = entry.get("directions")
-    if not isinstance(directions, dict) or not directions:
-        return None
-    return {
-        "retrieved_at": entry.get("retrieved_at"),
-        "directions": directions,
-    }
-
-
-def set_bus_pattern_cache(
-    route_key: str,
-    directions: dict[str, Any],
-    *,
-    week_key: str | None = None,
-) -> str:
-    """Persist stops/path geometry for one route for ``week_key``."""
-    key = week_key or bus_routes_week_key()
-    when = _utc_now_iso()
-    data = _load_bus_patterns()
-    if data.get("week_key") != key:
-        data = _empty_bus_patterns()
-        data["week_key"] = key
-    routes = data.get("routes")
-    if not isinstance(routes, dict):
-        routes = {}
-    routes[str(route_key)] = {
-        "retrieved_at": when,
-        "directions": directions,
-    }
-    data["routes"] = routes
-    data["week_key"] = key
-    _save_bus_patterns(data)
-    return when
+def clear_bus_map_cache() -> int:
+    """Wipe all cached route-map PNGs. Returns the number of PNG files removed."""
+    removed = _clear_bus_maps(keep_week=None)
+    if removed:
+        log.info("Cleared Aggie Spirit map cache (%s PNG(s))", removed)
+    return removed
 
 
 def get_bus_map_png(route_key: str, direction_key: str) -> bytes | None:
     """Return cached route-map PNG bytes for the current week, or None."""
-    week = bus_routes_week_key()
+    week = bus_maps_week_key()
     path = _bus_map_path(week, route_key, direction_key)
     if not path.is_file():
         return None
@@ -2217,7 +2015,7 @@ def get_bus_map_png(route_key: str, direction_key: str) -> bytes | None:
 
 def get_bus_map_meta(route_key: str, direction_key: str) -> dict[str, Any] | None:
     """Return projection metadata for a cached route map, or None."""
-    week = bus_routes_week_key()
+    week = bus_maps_week_key()
     path = _bus_map_meta_path(week, route_key, direction_key)
     if not path.is_file():
         return None
@@ -2237,7 +2035,7 @@ def set_bus_map_png(
     meta: dict[str, Any] | None = None,
 ) -> Path:
     """Write a route-map PNG under ``data/bus_maps/<week_key>/``."""
-    week = bus_routes_week_key()
+    week = bus_maps_week_key()
     path = _bus_map_path(week, route_key, direction_key)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")

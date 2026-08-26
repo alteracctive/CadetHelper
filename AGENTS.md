@@ -50,8 +50,6 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `data/logs/bot.log` | Rotating Discord bot log (gitignored) |
 | `data/logs/admin.log` | Rotating admin dashboard log (gitignored) |
 | `data/bus_subscriptions.json` | Global Aggie Spirit DM schedules (gitignored): route/direction/stop + weekdays + CT time per user |
-| `data/bus_routes.json` | Cached Aggie Spirit route list for the current week (gitignored); cleared Monday 07:00 CT, refilled on next `/bus subscribe` |
-| `data/bus_patterns.json` | Cached per-route stops + path geometry for the current week (gitignored); lazy-filled the first time a user opens that route’s stops |
 | `data/bus_maps/` | Cached route-map PNGs (`<week>/<route>__<direction>.png`) for the current week (gitignored) |
 | `data/guild_calendars/<guild_id>.json` | Per-server calendar overlays: hidden Corps ids, title/emoji overrides, custom events (gitignored) |
 | `data/guilds/<guild_id>.json` | Per-server channel/schedule/toggle config (gitignored). Created automatically |
@@ -96,12 +94,11 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 - Live tracker: `https://aggiespirit.ts.tamu.edu/` (Ride Systems MyRide; **no official public API**)
 - TLS: the host sends only the leaf cert (issuer **InCommon RSA OV SSL CA 3**). OpenSSL in Docker fails with `unable to get local issuer certificate` unless that intermediate is in the trust store. `bus.py` loads `certs/InCommonRSAOVSSLCA3.pem` into the session SSL context (verification stays on; do not set `ssl=False`)
 - Auth (anonymous CSRF, not login/SSO): `GET /RouteMap` → cookie `.MyRide.RequestVerificationToken` + base64-decoded third arg of `RouteMap.init(...)` as `RequestVerificationToken` header; same `HTTP_HEADERS` User-Agent
-- Routes/directions: `POST /RouteMap/GetBaseData/`
-- Stops for a route direction: `POST /RouteMap/GetPatternPaths/` (`routeKeys[]`)
+- Routes/directions: `POST /RouteMap/GetBaseData/` (live-fetched on every `/bus` route list)
+- Stops for a route direction: `POST /RouteMap/GetPatternPaths/` (`routeKeys[]`) — live-fetched whenever stops are needed
 - Next ETAs: `POST /RouteMap/GetNextDepartTimes/` (`routeDirectionKeys[i][routeKey|directionKey]` + `stopCode`); take first 3 `nextDeparts` (prefer `estimatedDepartTimeUtc`)
 - Live vehicles: `POST /RouteMap/GetVehicles/` (`routeKeys[]`); read `vehiclesByDirections[*].vehicles` with `location.latitude` / `longitude` / `heading` (skip `isGhost`)
-- Route list cache: `data/bus_routes.json` = `{ "week_key": "YYYY-MM-DD", "retrieved_at": "<ISO-8601 UTC>", "routes": [ { "key", "short_name", "name", "directions": [ { "key", "name", "destination" }, ... ] }, ... ] }`. `week_key` is the Monday date for the week that starts at **Monday 07:00 AM CT** (`POLLING_DAY_START_HOUR`). The bus poll clears a stale cache when the week rolls; the next `/bus subscribe` / `/bus eta` / `/bus map` live-fetches `GetBaseData` and writes the cache. Later uses in the same week reuse the cache. `/bus_forced` clears routes/stops/maps and re-fetches the route list immediately
-- Stop/path cache: `data/bus_patterns.json` = `{ "week_key", "routes": { "<routeKey>": { "retrieved_at", "directions": { "<directionKey>": { "stops": [ { "code", "name", "lat", "lon" } ], "path": [ [lat, lon], ... ] } } } } } }`. First time a user opens stops for a route that week, live-fetch `GetPatternPaths` and cache all directions; later opens (and direction switches) reuse the cache. Route-map PNGs are rendered from that geometry (OSM basemap + polyline + stop dots) and stored under `data/bus_maps/<week_key>/` with a sibling `.meta.json` projection; attached on the stop-selection step of `/bus subscribe` / `/bus eta`. `/bus map` reuses that PNG (or draws it) and overlays live vehicle markers. ETAs remain live-fetched
+- Route maps: rendered from GetPatternPaths geometry (OSM basemap + polyline + stop dots) and stored under `data/bus_maps/<week_key>/` with a sibling `.meta.json` projection for **one week** (`week_key` is the Monday date; week rolls at **Monday 07:00 AM CT**). Attached on the stop-selection step of `/bus subscribe` / `/bus eta`. `/bus eta` and `/bus map` overlay live vehicle markers (white circle, blue outline) from `GetVehicles`; `/bus eta` keeps that live map on the ETA result (Refresh updates ETAs and positions). Routes, stops, ETAs, and vehicles are **always live-fetched** — only the drawn PNG is cached. `/bus_forced` and Actions → Clear bus map cache wipe the PNGs so the next view redraws
 - Subscriptions are **global per user** in `data/bus_subscriptions.json`: `{ "subscriptions": [ { "id", "user_id", "route_key", "route_short_name", "route_name", "direction_key", "direction_name", "destination", "stop_code", "stop_name", "hour", "minute", "days", "last_fire" }, ... ] }`
 - Cap: `BUS_MAX_SUBSCRIPTIONS_PER_USER` (default **10**). Closed DMs remove **all** of that user’s bus subscriptions
 
@@ -165,11 +162,11 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `/weather auto` | Manage Server or Bot Admin | Ephemeral panel to add/remove day+time weather schedules (Central Time); lists existing schedules. Scheduled posts fire on those times regardless of `/weather daily` |
 | `/weather show` | Anyone | Ephemeral: live NWS 2-hour outlook (rain/thunder + temp high/low), Corps flag + safety rules, and a campus-centered **IEM HRRR** forecast reflectivity **GIF** for the **next ~3 hours** (5-minute steps, CT timestamps) cropped to **15 miles** (OSM basemap). Threat detection remains the 2-hour window |
 | `/weather subscribe enabled:` | Anyone | Opt in (`true`) or out (`false`) of **global** rain/thunder alert DMs. `enabled` is required. Same `subscribers.json` file as UOD; enabling probes DMs first |
-| `/bus eta` | Anyone | Ephemeral wizard: route → stop (+ change direction). Shows the next 3 live ETAs for that stop (Refresh available) |
-| `/bus map` | Anyone | Ephemeral wizard: route → live map (+ change direction / Refresh). Reuses the cached route-map PNG when present and overlays live vehicles (white circle, blue outline bus markers) from `GetVehicles` |
+| `/bus eta` | Anyone | Ephemeral wizard: route → stop (+ change direction). Shows the next 3 live ETAs for that stop plus the route map with live bus markers (Refresh updates both) |
+| `/bus map` | Anyone | Ephemeral wizard: route → live map (+ change direction / Refresh). Reuses the weekly cached route-map PNG when present and overlays live vehicles (white circle, blue outline bus markers) from `GetVehicles` |
 | `/bus subscribe` | Anyone | Ephemeral wizard: route → stop (+ change direction) → weekdays + CT time. Saves a global Aggie Spirit ETA DM schedule (`bus_subscriptions.json`); probes DMs first; multiple allowed up to `BUS_MAX_SUBSCRIPTIONS_PER_USER` |
 | `/bus unsubscribe` | Anyone | Ephemeral panel listing the user’s bus subscriptions; remove one at a time |
-| `/bus_forced` | Manage Server or Bot Admin | Clears Aggie Spirit route/stop/map caches and live-fetches the route list into `bus_routes.json`. Stop/path and map PNG caches refill on the next `/bus` use for each route |
+| `/bus_forced` | Manage Server or Bot Admin | Clears cached Aggie Spirit route-map PNGs and live-fetches the route list. Maps redraw on the next `/bus` map or stop-selection view |
 | `/weather_alert` | Manage Server or Bot Admin | Posts a campus weather alert to **this server's** weather/default channel in the same format as automatic rain/thunder alerts (embed + radar GIF attached outside the embed). Uses a live fetch; does not require an active threat. Does not fan out to other guilds or DM subscribers. Optional `channel:` posts to that text channel instead |
 
 On `on_guild_join`, bot creates/refreshes the guild JSON (`guild_name`, defaults), syncs commands, and posts a short “run `/setup`” tip in the system channel (or first writable text channel). On `on_ready`, every joined guild’s `guild_name` is refreshed.
@@ -218,7 +215,7 @@ A tree-level interaction gate enforces `interactions_enabled` and `setup_complet
 ### Bus schedule poll loop
 
 - Loop every `BUS_CHECK_SECONDS` (default **60** / 1 minute); **no** 7:00 AM CT overnight gate (users may want early buses)
-- Each tick: if `bus_routes.json` / `bus_patterns.json` `week_key` is older than the current Monday-07:00 CT week, clear route + stop caches and drop other weeks’ map PNGs under `data/bus_maps/` (lazy refill on next `/bus subscribe` / first stop view for a route)
+- Each tick: drop `data/bus_maps/` folders whose week is older than the current Monday-07:00 CT week (lazy refill on next `/bus map` or stop-selection view)
 - For each subscription whose CT weekday is in `days` and whose hour:minute matches now, and whose `last_fire` is not this minute key: fetch next 3 ETAs → DM embed → set `last_fire`
 - Matching minutes still consume `last_fire` if the fetch fails (no mid-minute retry spam)
 - Guild sleeptime / daily days do **not** apply (personal DMs only)
@@ -243,7 +240,8 @@ A tree-level interaction gate enforces `interactions_enabled` and `setup_complet
 ### Embed contract (bus)
 
 - Title: `Aggie Spirit bus status`
-- Description: route + direction/destination + stop + numbered next 3 ETAs (CT clock + minutes until / due; est vs sched)
+- Description: route + direction/destination + stop + numbered next 3 ETAs (CT clock + minutes until / due; est vs sched). `/bus eta` also notes live bus count
+- Image (`/bus eta` only): live route map PNG (`live_bus_map.png`) with vehicle markers attached
 - Color: Aggie maroon `0x500000`
 - Footer + timestamp: `Retrieved · Aggie Spirit`
 
@@ -269,7 +267,7 @@ There is **no** `CHANNEL_ID` env var. Channels are chosen with `/setup` per serv
 
 The local admin dashboard (`python admin_web.py`) requires `ADMIN_PASSWORD`. It binds to `127.0.0.1` by default; set `ADMIN_BIND=0.0.0.0` when running in Docker so the published port works. The listen port is set in `admin_port.py` (`ADMIN_PORT`, default **8765** — keep `EXPOSE` / compose port mapping in sync). Optional `ADMIN_SESSION_SECRET` overrides the Flask session signing key (otherwise derived from `ADMIN_PASSWORD`).
 
-Tabs: **Dashboard** (uptime, 24h action count, merged UOD, weather with flag/temp/confirming, live next-fetch countdown timers, usage graph), **Guild** (list with per-server 24h activity graphs + editors; detail usage chart at page end), **Subscriber** (list + block DMs; detail usage chart at page end), **Data** (`data/` tree browser), **Actions** (cache clears, Calendar invalidate + emoji keyword CRUD, UOD update + poll settings, Weather radar refresh + poll/range/double-check settings, Watching activity + optional 2h UOD/weather overrides), **Logs** (live bot + website logs via SSE).
+Tabs: **Dashboard** (uptime, 24h action count, merged UOD, weather with flag/temp/confirming, live next-fetch countdown timers, usage graph), **Guild** (list with per-server 24h activity graphs + editors; detail usage chart at page end), **Subscriber** (list + block DMs; detail usage chart at page end), **Data** (`data/` tree browser), **Actions** (bus map cache clear, Calendar invalidate + emoji keyword CRUD, UOD update + poll settings, Weather radar refresh + poll/range/double-check settings, Watching activity + optional 2h UOD/weather overrides), **Logs** (live bot + website logs via SSE).
 
 The dashboard shares `data/` with the bot. Discord-facing Actions enqueue into `data/admin_commands.json`; `PollingCog.check_admin_commands` (every 5s) applies them. **Polling settings** (Actions → UOD update / Weather) persist in `bot_profile.json` and queue `apply_polling_settings` so the bot can fetch immediately on the next 1-minute tick. Weather **double-check confirm** (`weather_confirm_double_check`, default on) is in that same Weather form. **Activity overrides** (Actions → Bot activity): optional checkboxes for UOD change (`Watching new UOD: {title}`) and weather onset (`Watching` the precip expected-start text). Each override lasts **2 hours**, then presence returns to the normal activity name. If both would apply, **UOD wins**. Usage graphs read `data/metrics.jsonl` (slash commands as `user`, plus channel/DM sends tagged `automated` vs `user`). Radar GIF cache is `data/cache/radar.gif` (written whenever `fetch_radar_map_gif` succeeds; used on Discord weather posts).
 
@@ -292,7 +290,7 @@ python admin_web.py
 
 1. **Never read `.env`**: do not open, read, cat, print, diff, or otherwise inspect `.env` (or any file that may contain `DISCORD_TOKEN`). Use `.env.example` for the expected keys only. If the user must change secrets, tell them what to edit — never load the real values into context.
 2. **Keep multi-guild**: never hardcode a single channel ID; always go through `storage`.
-3. **Do not commit secrets**: `.env`, tokens, or real `data/global.json` / `data/guilds/*.json` / `data/bus_subscriptions.json` / `data/bus_routes.json` / `data/bus_patterns.json` / `data/bus_maps/` / `data/subscribers.json` / `data/calendar_keywords.json` contents.
+3. **Do not commit secrets**: `.env`, tokens, or real `data/global.json` / `data/guilds/*.json` / `data/bus_subscriptions.json` / `data/subscribers.json` / `data/calendar_keywords.json` contents.
 4. **Do not add login/SSO scraping** for cadets.tamu.edu; stick to the public WP JSON endpoints (UOD page + Tribe events). Aggie Spirit may use the public Ride Systems CSRF pair only (no account login).
 5. **Preserve User-Agent** on HTTP fetches to that host (UOD page + Tribe events), to `api.weather.gov`, to `corpswx.dsaapps.tamu.edu`, to Iowa State IEM (`mesonet.agron.iastate.edu`), and to Aggie Spirit (`aggiespirit.ts.tamu.edu`). OSM tiles (`tile.openstreetmap.org`) must use the identifying `OSM_TILE_HEADERS` UA (not the browser-like `HTTP_HEADERS` string — OSM blocks that with a 403 tile image).
 6. **Permission model**: `/setup`, `/uod channel`, `/uod change`, `/uod daily`, `/uod auto`, `/sleeptime`, `/uod_forced`, `/calendar_forced`, `/calendar_admin`, `/weather change`, `/weather channel`, `/weather daily`, `/weather auto`, `/weather_alert`, and `/bus_forced` require **Manage Server or Bot Admin**; only Manage Server may edit the Bot Admins list in `/setup`. `/calendar`, `/help`, `/subscriptions`, `/ping`, `/link`, `/uptime`, `/uod show`, `/uod announce`, `/uod subscribe`, `/weather show`, `/weather subscribe`, `/bus eta`, `/bus map`, `/bus subscribe`, and `/bus unsubscribe` are usable by anyone. `/subscriptions` is also registered globally so it works in a DM with the bot. Bot needs Send Messages + Embed Links in the chosen channel.

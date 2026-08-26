@@ -2,12 +2,17 @@
 {% block title %}Actions — CadetHelper Admin{% endblock %}
 {% block content %}
 <h1>Actions</h1>
-<p class="muted">Cache actions apply immediately. Discord actions are queued for the running bot (~5s).</p>
+<p class="muted">Calendar cache actions apply immediately. Discord actions are queued for the running bot (~5s).</p>
 
 <div class="panel">
-  <h2 style="margin-top:0">Clear Aggie Spirit caches</h2>
-  <form method="post" action="{{ url_for('actions_clear_bus') }}" onsubmit="return confirm('Clear all bus caches?');">
-    <button type="submit" class="danger">Clear bus caches</button>
+  <h2 style="margin-top:0">Clear Aggie Spirit map cache</h2>
+  <p class="muted">
+    Wipe weekly cached route-map PNGs under <code>data/bus_maps/</code>.
+    Routes, stops, and ETAs are always live-fetched. Maps redraw the next time
+    someone opens <code>/bus map</code> or picks a stop.
+  </p>
+  <form method="post" action="{{ url_for('actions_clear_bus') }}" onsubmit="return confirm('Clear cached Aggie Spirit route maps?');">
+    <button type="submit" class="danger">Clear bus map cache</button>
   </form>
 </div>
 

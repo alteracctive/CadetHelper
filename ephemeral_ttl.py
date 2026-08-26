@@ -79,6 +79,28 @@ def schedule_ephemeral_dismiss(
     )
 
 
+async def dismiss_interaction_message(interaction: discord.Interaction) -> None:
+    """Ack a Close/Cancel click and delete the panel for that user.
+
+    Ephemeral messages must be deleted via the interaction webhook (not the
+    bot token), so this uses ``followup.delete_message``.
+    """
+    message = interaction.message
+    if message is not None:
+        cancel_ephemeral_dismiss(message.id)
+    try:
+        if not interaction.response.is_done():
+            await interaction.response.defer()
+        if message is not None:
+            await interaction.followup.delete_message(message.id)
+        else:
+            await interaction.delete_original_response()
+    except discord.NotFound:
+        return
+    except discord.HTTPException:
+        log.debug("Failed to dismiss interaction message", exc_info=True)
+
+
 async def arm_interaction_ephemeral(interaction: discord.Interaction) -> None:
     """Fetch the interaction's original response and arm idle dismiss if ephemeral."""
     if interaction.guild is None:

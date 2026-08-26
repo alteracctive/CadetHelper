@@ -29,6 +29,7 @@ from bus import (
     fetch_next_departures,
     get_live_route_map,
     get_routes,
+    get_stops_and_live_map,
     get_stops_and_map,
     route_label,
 )
@@ -51,6 +52,7 @@ from posting import (
     set_uod_alert_channel,
     set_weather_alert_channel,
 )
+from ephemeral_ttl import dismiss_interaction_message
 from cogs.errors import member_has_manage_guild
 
 HelpTab = Literal["general", "uod", "weather", "bus", "calendar", "admin", "debug"]
@@ -130,18 +132,18 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
             "Aggie Spirit live ETAs / maps and personal ETA DMs "
             "(global across servers).\n\n"
             "**Anyone**\n"
-            "`/bus eta` — pick a route and stop to see the next 3 ETAs right now\n"
+            "`/bus eta` — pick a route and stop to see the next 3 ETAs plus a "
+            "live route map with bus positions\n"
             "`/bus map` — pick a route to see live bus positions on the route map\n"
             "`/bus subscribe` — pick a route, direction, stop, weekdays, and time "
-            "(Central Time); shows a cached route map when picking stops; "
+            "(Central Time); shows a live route map when picking stops; "
             "at that time the bot DMs the next 3 bus ETAs\n"
             "`/bus unsubscribe` — remove one of your bus DM subscriptions\n"
             "`/subscriptions` — manage bus (and UOD/weather) DMs from one panel "
             "(also works in DMs with the bot)\n\n"
             "**Manage Server** or **Bot Admin**\n"
-            "`/bus_forced` — clear cached routes, stops/paths, and map PNGs, "
-            "then re-fetch the Aggie Spirit route list "
-            "(stop/map caches refill on the next `/bus` use)\n\n"
+            "`/bus_forced` — clear cached route maps and live-fetch the Aggie Spirit "
+            "route list now\n\n"
             f"Limit: **{BUS_MAX_SUBSCRIPTIONS_PER_USER}** DM subscriptions per user. "
             "Closed DMs auto-remove all of your bus subscriptions."
         ),
@@ -592,11 +594,7 @@ class SubscriptionsPanelView(discord.ui.View):
         _button: discord.ui.Button,
     ) -> None:
         self.stop()
-        await interaction.response.edit_message(
-            content="Subscriptions panel closed.",
-            embed=None,
-            view=None,
-        )
+        await dismiss_interaction_message(interaction)
 
 
 def setup_embed(guild: discord.Guild, step: SetupStep = "admins") -> discord.Embed:
@@ -866,12 +864,8 @@ class SetupPanelView(discord.ui.View):
         )
 
         async def _cancel(interaction: discord.Interaction) -> None:
-            await interaction.response.edit_message(
-                content="Setup cancelled. Settings already saved on this step are kept.",
-                embed=None,
-                view=None,
-            )
             self.stop()
+            await dismiss_interaction_message(interaction)
 
         cancel.callback = _cancel  # type: ignore[method-assign]
         self.add_item(cancel)
@@ -1317,12 +1311,8 @@ class SetupPanelView(discord.ui.View):
 
     async def _on_done(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
-            await interaction.response.edit_message(
-                content="Setup closed.",
-                embed=None,
-                view=None,
-            )
             self.stop()
+            await dismiss_interaction_message(interaction)
             return
 
         default_id = storage.get_default_channel(interaction.guild.id)
@@ -2320,12 +2310,8 @@ class CalendarPanelView(discord.ui.View):
         await self._load_month(interaction, year, month)
 
     async def _close(self, interaction: discord.Interaction) -> None:
-        await interaction.response.edit_message(
-            content="Calendar closed.",
-            embed=None,
-            view=None,
-        )
         self.stop()
+        await dismiss_interaction_message(interaction)
 
 
 def calendar_admin_embed(
@@ -2777,12 +2763,8 @@ class CalendarAdminPanelView(discord.ui.View):
         await self._load_month(interaction, year, month)
 
     async def _on_done(self, interaction: discord.Interaction) -> None:
-        await interaction.response.edit_message(
-            content="Calendar admin closed. Server overrides are saved.",
-            embed=None,
-            view=None,
-        )
         self.stop()
+        await dismiss_interaction_message(interaction)
 
 
 def bus_subscribe_embed(view: "BusSubscribeView") -> discord.Embed:
@@ -3338,13 +3320,8 @@ class BusSubscribeView(discord.ui.View):
 
     async def _on_cancel(self, interaction: discord.Interaction) -> None:
         self.map_bytes = None
-        await interaction.response.edit_message(
-            content="Bus subscribe canceled.",
-            embed=None,
-            view=None,
-            attachments=[],
-        )
         self.stop()
+        await dismiss_interaction_message(interaction)
 
 
 class BusUnsubscribeView(discord.ui.View):
@@ -3475,18 +3452,26 @@ def _bus_eta_pick_embed(view: "BusEtaView") -> discord.Embed:
         route = view.selected_route
         assert route is not None
         _dkey, dname, dest = view.current_direction
+        if view.vehicle_count:
+            buses = (
+                f"**{view.vehicle_count}** live bus"
+                f"{'es' if view.vehicle_count != 1 else ''} on this direction "
+                "(blue markers)."
+            )
+        else:
+            buses = "_No live buses reported for this direction right now._"
         body = (
             f"Route: **{route_label(route)}**\n"
             f"Direction: **{direction_label(dname, dest)}**\n\n"
-            "Choose a **stop**, or tap **Change direction**. "
-            "A route map is attached when available."
+            f"{buses}\n"
+            "Choose a **stop**, or tap **Change direction**."
         )
         title = "Bus ETA — choose a stop"
         embed = widen_embed(
             discord.Embed(title=title, description=body, color=AGGIE_MAROON)
         )
         if view.map_bytes:
-            embed.set_image(url="attachment://route_map.png")
+            embed.set_image(url="attachment://live_bus_map.png")
         return embed
     return widen_embed(
         discord.Embed(title=title, description=body, color=AGGIE_MAROON)
@@ -3526,7 +3511,7 @@ def bus_map_panel_embed(view: "BusMapView") -> discord.Embed:
 
 
 class BusEtaView(discord.ui.View):
-    """Ephemeral wizard: route → stop → live next-3 ETAs."""
+    """Ephemeral wizard: route → stop → live next-3 ETAs + live map."""
 
     def __init__(self, *, user_id: int, routes: list[BusRoute]) -> None:
         super().__init__(timeout=300)
@@ -3539,6 +3524,7 @@ class BusEtaView(discord.ui.View):
         self.direction_index = 0
         self.stops: list[BusStop] = []
         self.map_bytes: bytes | None = None
+        self.vehicle_count = 0
         self.selected_stop: BusStop | None = None
         self.result_embed: discord.Embed | None = None
         self._rebuild()
@@ -3566,21 +3552,35 @@ class BusEtaView(discord.ui.View):
     async def _load_current_direction(self) -> None:
         assert self.selected_route is not None
         dkey, _, _ = self.current_direction
-        self.stops, self.map_bytes = await get_stops_and_map(
+        self.stops, self.map_bytes, vehicles = await get_stops_and_live_map(
             self.selected_route.key,
             dkey,
         )
+        self.vehicle_count = len(vehicles)
+
+    def _map_attachment(self) -> list[discord.File]:
+        if not self.map_bytes:
+            return []
+        return [
+            discord.File(BytesIO(self.map_bytes), filename="live_bus_map.png")
+        ]
 
     def _stop_kwargs(self) -> dict:
         embed = _bus_eta_pick_embed(self)
-        kwargs: dict = {"embed": embed, "view": self, "content": None}
-        if self.map_bytes:
-            kwargs["attachments"] = [
-                discord.File(BytesIO(self.map_bytes), filename="route_map.png")
-            ]
-        else:
-            kwargs["attachments"] = []
-        return kwargs
+        return {
+            "embed": embed,
+            "view": self,
+            "content": None,
+            "attachments": self._map_attachment(),
+        }
+
+    def _result_kwargs(self) -> dict:
+        return {
+            "embed": self.result_embed,
+            "view": self,
+            "content": None,
+            "attachments": self._map_attachment(),
+        }
 
     def _rebuild(self) -> None:
         self.clear_items()
@@ -3835,6 +3835,13 @@ class BusEtaView(discord.ui.View):
                 ephemeral=True,
             )
             return
+        try:
+            self.map_bytes, vehicles = await get_live_route_map(route.key, dkey)
+            self.vehicle_count = len(vehicles)
+        except Exception:
+            log.exception("Failed to load live map for /bus eta")
+            # Keep whatever map we already have (stop-step overlay).
+
         self.result_embed = build_bus_eta_embed(
             route_short_name=route.short_name,
             route_name=route.name,
@@ -3844,16 +3851,12 @@ class BusEtaView(discord.ui.View):
             stop_code=stop.code,
             departures=departures,
             include_unsubscribe_hint=False,
+            vehicle_count=self.vehicle_count,
+            attach_map=bool(self.map_bytes),
         )
         self.step = "result"
-        self.map_bytes = None
         self._rebuild()
-        await interaction.edit_original_response(
-            content=None,
-            embed=self.result_embed,
-            view=self,
-            attachments=[],
-        )
+        await interaction.edit_original_response(**self._result_kwargs())
 
     async def _on_refresh(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
@@ -3865,6 +3868,7 @@ class BusEtaView(discord.ui.View):
         self.selected_stop = None
         self.stops = []
         self.map_bytes = None
+        self.vehicle_count = 0
         self.result_embed = None
         self._rebuild()
         await interaction.response.edit_message(
@@ -3893,13 +3897,8 @@ class BusEtaView(discord.ui.View):
 
     async def _on_cancel(self, interaction: discord.Interaction) -> None:
         self.map_bytes = None
-        await interaction.response.edit_message(
-            content="Bus ETA closed.",
-            embed=None,
-            view=None,
-            attachments=[],
-        )
         self.stop()
+        await dismiss_interaction_message(interaction)
 
 
 class BusMapView(discord.ui.View):
@@ -4133,10 +4132,5 @@ class BusMapView(discord.ui.View):
 
     async def _on_cancel(self, interaction: discord.Interaction) -> None:
         self.map_bytes = None
-        await interaction.response.edit_message(
-            content="Bus map closed.",
-            embed=None,
-            view=None,
-            attachments=[],
-        )
         self.stop()
+        await dismiss_interaction_message(interaction)
