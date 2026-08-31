@@ -8,7 +8,7 @@ Multi-server Discord bot for Texas A&M Corps of Cadets. It watches the public Un
 - Step-by-step `/setup` wizard: Bot Admins → Channel → UOD → Weather → Sleeptime
 - Per-guild bot admins who can configure settings without Manage Server
 - Scheduled auto posts in Central Time (`/uod daily`, `/uod auto`, `/weather daily`, `/weather auto`)
-- Opt-in weather alerts for main campus (`/weather change`)
+- Opt-in weather alerts for main campus (`/weather enable`)
 - `/weather show` for a live outlook, flag status, and animated radar loop
 - Personal DM subscriptions (`/uod subscribe`, `/weather subscribe`, `/bus subscribe`) shared across servers
 - UOD DMs only when the uniform differs from the first UOD after 7:00 AM CT
@@ -43,11 +43,11 @@ Invite the bot to a server, then run `/setup` (Manage Server or Bot Admin) to se
 | `/setup` | Manage Server or Bot Admin | Step-by-step setup (Bot Admins → Channel → UOD → Weather → Sleeptime) |
 | `/sleeptime` | Manage Server or Bot Admin | Quiet hours that skip automatic UOD and weather alerts |
 | `/uod channel` | Manage Server or Bot Admin | Set default channel or UOD override |
-| `/uod change` | Manage Server or Bot Admin | Turn UOD change alerts on or off |
+| `/uod enable` | Manage Server or Bot Admin | Turn UOD change alerts on or off |
 | `/uod daily` | Manage Server or Bot Admin | Choose which weekdays allow UOD change alerts |
 | `/uod auto` | Manage Server or Bot Admin | Add/remove Central Time auto-post schedules |
 | `/uod_forced` | Manage Server or Bot Admin | Fetch live UOD and update storage (broadcasts if changed; optional `channel` overrides this server's post) |
-| `/weather change` | Manage Server or Bot Admin | Turn weather alerts on or off |
+| `/weather enable` | Manage Server or Bot Admin | Turn weather alerts on or off |
 | `/weather channel` | Manage Server or Bot Admin | Override the weather channel |
 | `/weather daily` | Manage Server or Bot Admin | Choose which weekdays allow weather change alerts |
 | `/weather auto` | Manage Server or Bot Admin | Add/remove Central Time auto weather schedules |

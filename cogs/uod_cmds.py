@@ -185,14 +185,14 @@ class UodCog(commands.Cog):
         await send_manage_guild_error(interaction, error, "uod channel")
 
     @uod.command(
-        name="change",
+        name="enable",
         description="Turn UOD change alerts on or off for this server",
     )
     @app_commands.describe(
         enabled="True to post when the Uniform of the Day changes, false to skip"
     )
     @bot_manager_check()
-    async def uod_change(
+    async def uod_enable(
         self,
         interaction: discord.Interaction,
         enabled: bool,
@@ -238,13 +238,13 @@ class UodCog(commands.Cog):
             ephemeral=True,
         )
 
-    @uod_change.error
-    async def uod_change_error(
+    @uod_enable.error
+    async def uod_enable_error(
         self,
         interaction: discord.Interaction,
         error: app_commands.AppCommandError,
     ) -> None:
-        await send_manage_guild_error(interaction, error, "uod change")
+        await send_manage_guild_error(interaction, error, "uod enable")
 
     @uod.command(
         name="daily",

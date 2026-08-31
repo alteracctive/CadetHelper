@@ -317,6 +317,31 @@ async def broadcast_uod(
     return sent
 
 
+def _weather_embed(
+    summary: str,
+    *,
+    retrieved_at: str | None = None,
+    flag: dict | None = None,
+    temp_high: int | None = None,
+    temp_low: int | None = None,
+    pop_max: int | None = None,
+    pop_min: int | None = None,
+    expected_text: str | None = None,
+) -> discord.Embed:
+    # Keep the embed text-only so widen_embed can set width (same as /weather
+    # show). Discord sizes embeds with set_image to the image (~400px).
+    return build_weather_embed(
+        summary,
+        retrieved_at=retrieved_at,
+        flag=flag,
+        temp_high=temp_high,
+        temp_low=temp_low,
+        pop_max=pop_max,
+        pop_min=pop_min,
+        expected_text=expected_text,
+    )
+
+
 async def send_weather_to_channel(
     channel_id: int,
     summary: str,
@@ -331,14 +356,12 @@ async def send_weather_to_channel(
     gif_bytes: bytes | None = None,
     guild_id: int | None = None,
     source: str = "user",
-) -> bool:
-    """Post a weather alert embed to one channel. Returns True on success."""
+) -> discord.Message | None:
+    """Post a weather alert embed to one channel. Returns the message on success."""
     channel = await resolve_text_channel(channel_id)
     if channel is None:
-        return False
-    # Keep the embed text-only so widen_embed can set width (same as /weather
-    # show). Discord sizes embeds with set_image to the image (~400px).
-    embed = build_weather_embed(
+        return None
+    embed = _weather_embed(
         summary,
         retrieved_at=retrieved_at,
         flag=flag,
@@ -350,12 +373,12 @@ async def send_weather_to_channel(
     )
     try:
         if gif_bytes:
-            await channel.send(
+            message = await channel.send(
                 embed=embed,
                 file=discord.File(BytesIO(gif_bytes), filename="radar.gif"),
             )
         else:
-            await channel.send(embed=embed)
+            message = await channel.send(embed=embed)
         from metrics import record
 
         record(
@@ -363,10 +386,10 @@ async def send_weather_to_channel(
             source="automated" if source == "automated" else "user",
             guild_id=guild_id,
         )
-        return True
+        return message
     except discord.HTTPException:
         log.exception("Failed to send weather alert to channel %s", channel_id)
-        return False
+        return None
 
 
 async def send_weather_to_user(
@@ -382,15 +405,15 @@ async def send_weather_to_user(
     expected_text: str | None = None,
     gif_bytes: bytes | None = None,
     source: str = "user",
-) -> bool:
-    """DM a weather alert embed to one user. Returns True on success."""
+) -> discord.Message | None:
+    """DM a weather alert embed to one user. Returns the message on success."""
     if storage.is_dm_blocked(user_id):
         log.info("Weather DM skipped (blocked) for user %s", user_id)
-        return False
+        return None
     user = await resolve_user(user_id)
     if user is None:
-        return False
-    embed = build_weather_embed(
+        return None
+    embed = _weather_embed(
         summary,
         retrieved_at=retrieved_at,
         flag=flag,
@@ -402,12 +425,12 @@ async def send_weather_to_user(
     )
     try:
         if gif_bytes:
-            await user.send(
+            message = await user.send(
                 embed=embed,
                 file=discord.File(BytesIO(gif_bytes), filename="radar.gif"),
             )
         else:
-            await user.send(embed=embed)
+            message = await user.send(embed=embed)
         from metrics import record
 
         record(
@@ -415,17 +438,114 @@ async def send_weather_to_user(
             source="automated" if source == "automated" else "user",
             user_id=user_id,
         )
-        return True
+        return message
     except discord.Forbidden:
         log.warning(
             "Cannot DM weather to user %s (DMs closed); unsubscribing",
             user_id,
         )
         storage.set_weather_subscriber(user_id, False)
-        return False
+        return None
     except discord.HTTPException:
         log.exception("Failed to DM weather alert to user %s", user_id)
-        return False
+        return None
+
+
+async def _resolve_dm_channel(user_id: int) -> discord.DMChannel | None:
+    user = await resolve_user(user_id)
+    if user is None:
+        return None
+    if user.dm_channel is not None:
+        return user.dm_channel
+    try:
+        return await user.create_dm()
+    except discord.HTTPException:
+        return None
+
+
+async def _fetch_weather_alert_message(
+    post: dict,
+) -> discord.Message | None:
+    """Return the Discord message, or None if the channel/user cannot be resolved.
+
+    ``discord.NotFound`` / ``Forbidden`` / other HTTP errors propagate so the
+    caller can decide whether to drop the stored post.
+    """
+    kind = post.get("kind")
+    try:
+        message_id = int(post.get("message_id"))
+    except (TypeError, ValueError):
+        return None
+    if kind == "channel":
+        try:
+            channel = await resolve_text_channel(int(post["channel_id"]))
+        except (TypeError, ValueError, KeyError):
+            return None
+        if channel is None:
+            return None
+        return await channel.fetch_message(message_id)
+    if kind == "dm":
+        try:
+            user_id = int(post["user_id"])
+        except (TypeError, ValueError, KeyError):
+            return None
+        dm = await _resolve_dm_channel(user_id)
+        if dm is None:
+            return None
+        return await dm.fetch_message(message_id)
+    return None
+
+
+async def refresh_weather_alert_posts(
+    posts: list[dict],
+    summary: str,
+    *,
+    retrieved_at: str | None = None,
+    flag: dict | None = None,
+    temp_high: int | None = None,
+    temp_low: int | None = None,
+    pop_max: int | None = None,
+    pop_min: int | None = None,
+    expected_text: str | None = None,
+) -> int:
+    """Edit previously sent automatic weather alerts in place.
+
+    Updates embed text (including expected rain/thunder timing) and leaves
+    the attached radar GIF as-is. Drops posts that can no longer be edited.
+    Returns how many messages were successfully edited.
+    """
+    if not posts:
+        return 0
+    embed = _weather_embed(
+        summary,
+        retrieved_at=retrieved_at,
+        flag=flag,
+        temp_high=temp_high,
+        temp_low=temp_low,
+        pop_max=pop_max,
+        pop_min=pop_min,
+        expected_text=expected_text,
+    )
+    edited = 0
+    stale: list[dict] = []
+    for post in posts:
+        try:
+            message = await _fetch_weather_alert_message(post)
+            if message is None:
+                stale.append(post)
+                continue
+            await message.edit(embed=embed)
+            edited += 1
+        except (discord.NotFound, discord.Forbidden):
+            stale.append(post)
+        except discord.HTTPException:
+            log.exception(
+                "Failed to update weather alert message %s",
+                post.get("message_id"),
+            )
+    if stale:
+        storage.drop_weather_alert_posts(stale)
+    return edited
 
 
 async def broadcast_weather(
@@ -450,7 +570,9 @@ async def broadcast_weather(
     entering an allowed weekday. User-triggered sends pass False.
 
     Also DMs global weather subscribers once per threat episode (ignores guild
-    sleeptime and daily days; uses ``notified_user_ids`` for dedupe).
+    sleeptime and daily days; uses ``notified_user_ids`` for dedupe). Automatic
+    sends store message IDs on ``last_weather_threat.alert_posts`` so later
+    polls can edit expected rain/thunder timing in place.
 
     When ``include_radar_gif`` is True and at least one recipient will be notified,
     builds the IEM HRRR campus radar GIF once and attaches it to each send.
@@ -459,6 +581,7 @@ async def broadcast_weather(
 
     sent = 0
     newly_notified: list[int] = []
+    new_posts: list[dict] = []
     already = (
         storage.get_weather_notified_guild_ids() if respect_sleeptime else set()
     )
@@ -498,7 +621,7 @@ async def broadcast_weather(
             log.exception("Failed to build radar GIF for weather alert")
 
     for guild_id, channel_id in guild_targets:
-        ok = await send_weather_to_channel(
+        message = await send_weather_to_channel(
             channel_id,
             summary,
             retrieved_at=retrieved_at,
@@ -512,10 +635,17 @@ async def broadcast_weather(
             guild_id=guild_id,
             source="automated" if respect_sleeptime else "user",
         )
-        if ok:
+        if message:
             sent += 1
             if respect_sleeptime:
                 newly_notified.append(guild_id)
+                post = {
+                    "kind": "channel",
+                    "channel_id": channel_id,
+                    "message_id": message.id,
+                    "guild_id": guild_id,
+                }
+                new_posts.append(post)
         else:
             log.warning(
                 "Weather channel %s for guild %s is unreachable or send failed",
@@ -528,7 +658,7 @@ async def broadcast_weather(
     newly_notified_users: list[int] = []
     dm_sent = 0
     for user_id in user_targets:
-        ok = await send_weather_to_user(
+        message = await send_weather_to_user(
             user_id,
             summary,
             retrieved_at=retrieved_at,
@@ -541,11 +671,21 @@ async def broadcast_weather(
             gif_bytes=gif_bytes,
             source="automated" if respect_sleeptime else "user",
         )
-        if ok:
+        if message:
             dm_sent += 1
             newly_notified_users.append(user_id)
+            if respect_sleeptime:
+                new_posts.append(
+                    {
+                        "kind": "dm",
+                        "user_id": user_id,
+                        "message_id": message.id,
+                    }
+                )
     if newly_notified_users:
         storage.mark_weather_users_notified(newly_notified_users)
+    if new_posts:
+        storage.record_weather_alert_posts(new_posts)
     if dm_sent:
         log.info("Weather alert DM'd to %s subscriber(s)", dm_sent)
     return sent

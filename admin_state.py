@@ -30,8 +30,14 @@ DEFAULT_WEATHER_POLL_MINUTES = 10
 WEATHER_NIGHT_SLOWDOWN_MINUTES = 60
 WEATHER_NIGHT_START_HOUR = 18  # inclusive CT
 WEATHER_NIGHT_END_HOUR = 5  # exclusive CT (18:00 → 05:00 next day)
-MIN_WEATHER_THREAT_RANGE_MILES = 1
-DEFAULT_WEATHER_THREAT_RANGE_MILES = 5
+MIN_WEATHER_THREAT_RANGE_MILES = 0.25
+MAX_WEATHER_THREAT_RANGE_MILES = 5.0
+WEATHER_THREAT_RANGE_STEP_MILES = 0.25
+DEFAULT_WEATHER_THREAT_RANGE_MILES = 5.0
+MIN_WEATHER_LOOKAHEAD_MINUTES = 15
+MAX_WEATHER_LOOKAHEAD_MINUTES = 120
+WEATHER_LOOKAHEAD_STEP_MINUTES = 15
+DEFAULT_WEATHER_LOOKAHEAD_MINUTES = 120
 DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK = True
 
 MIN_UOD_POLL_MINUTES = 15
@@ -60,6 +66,7 @@ def _empty_profile() -> dict[str, Any]:
         "weather_poll_minutes": DEFAULT_WEATHER_POLL_MINUTES,
         "weather_night_slowdown": False,
         "weather_threat_range_miles": DEFAULT_WEATHER_THREAT_RANGE_MILES,
+        "weather_lookahead_minutes": DEFAULT_WEATHER_LOOKAHEAD_MINUTES,
         "weather_confirm_double_check": DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK,
         "uod_poll_minutes": DEFAULT_UOD_POLL_MINUTES,
         "uod_night_slowdown": False,
@@ -75,6 +82,95 @@ def _clamp_int(value: Any, *, minimum: int, default: int) -> int:
     return max(minimum, parsed)
 
 
+def _step_decimals(step: float) -> int:
+    raw = f"{step:.10f}".rstrip("0")
+    if "." not in raw:
+        return 0
+    return len(raw.split(".", 1)[1])
+
+
+def _clamp_stepped(
+    value: Any,
+    *,
+    minimum: float,
+    maximum: float,
+    step: float,
+    default: float,
+) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = float(default)
+    if parsed != parsed:  # NaN
+        parsed = float(default)
+    steps = round((parsed - minimum) / step)
+    snapped = minimum + (steps * step)
+    if snapped < minimum:
+        snapped = minimum
+    elif snapped > maximum:
+        snapped = maximum
+    return round(snapped, _step_decimals(step))
+
+
+def clamp_threat_range_miles(value: Any) -> float:
+    return _clamp_stepped(
+        value,
+        minimum=MIN_WEATHER_THREAT_RANGE_MILES,
+        maximum=MAX_WEATHER_THREAT_RANGE_MILES,
+        step=WEATHER_THREAT_RANGE_STEP_MILES,
+        default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
+    )
+
+
+def clamp_lookahead_minutes(value: Any) -> int:
+    return int(
+        round(
+            _clamp_stepped(
+                value,
+                minimum=MIN_WEATHER_LOOKAHEAD_MINUTES,
+                maximum=MAX_WEATHER_LOOKAHEAD_MINUTES,
+                step=WEATHER_LOOKAHEAD_STEP_MINUTES,
+                default=DEFAULT_WEATHER_LOOKAHEAD_MINUTES,
+            )
+        )
+    )
+
+
+def format_threat_range_miles(miles: Any) -> str:
+    """Compact miles label: 0.25 → '0.25', 1.0 → '1', 5.0 → '5'."""
+    try:
+        value = float(miles)
+    except (TypeError, ValueError):
+        value = float(DEFAULT_WEATHER_THREAT_RANGE_MILES)
+    if value != value:
+        value = float(DEFAULT_WEATHER_THREAT_RANGE_MILES)
+    text = f"{value:.2f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def format_lookahead_minutes(minutes: Any) -> str:
+    """Title-case window: 15 → '15 Minutes', 60 → '1 Hour', 90 → '1 Hour 30 Minutes'."""
+    try:
+        mins = int(round(float(minutes)))
+    except (TypeError, ValueError):
+        mins = DEFAULT_WEATHER_LOOKAHEAD_MINUTES
+    mins = max(0, mins)
+    hours, rem = divmod(mins, 60)
+    parts: list[str] = []
+    if hours:
+        parts.append("1 Hour" if hours == 1 else f"{hours} Hours")
+    if rem or not parts:
+        parts.append(f"{rem} Minutes")
+    return " ".join(parts)
+
+
+def weather_alert_window_phrase() -> str:
+    """Lowercase configured alert window for sentences ('2 hours', '45 minutes')."""
+    return format_lookahead_minutes(
+        get_polling_settings()["weather_lookahead_minutes"]
+    ).lower()
+
+
 def _normalize_polling_fields(data: dict[str, Any]) -> dict[str, Any]:
     """Return clamped polling settings from a profile dict."""
     return {
@@ -84,10 +180,11 @@ def _normalize_polling_fields(data: dict[str, Any]) -> dict[str, Any]:
             default=DEFAULT_WEATHER_POLL_MINUTES,
         ),
         "weather_night_slowdown": bool(data.get("weather_night_slowdown")),
-        "weather_threat_range_miles": _clamp_int(
-            data.get("weather_threat_range_miles"),
-            minimum=MIN_WEATHER_THREAT_RANGE_MILES,
-            default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
+        "weather_threat_range_miles": clamp_threat_range_miles(
+            data.get("weather_threat_range_miles")
+        ),
+        "weather_lookahead_minutes": clamp_lookahead_minutes(
+            data.get("weather_lookahead_minutes")
         ),
         "weather_confirm_double_check": (
             DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK
@@ -472,7 +569,8 @@ def save_bot_profile(
     activity_override: Any = _UNSET,
     weather_poll_minutes: int | None = None,
     weather_night_slowdown: bool | None = None,
-    weather_threat_range_miles: int | None = None,
+    weather_threat_range_miles: float | None = None,
+    weather_lookahead_minutes: int | None = None,
     weather_confirm_double_check: bool | None = None,
     uod_poll_minutes: int | None = None,
     uod_night_slowdown: bool | None = None,
@@ -504,10 +602,12 @@ def save_bot_profile(
         if weather_night_slowdown is not None:
             current["weather_night_slowdown"] = bool(weather_night_slowdown)
         if weather_threat_range_miles is not None:
-            current["weather_threat_range_miles"] = _clamp_int(
-                weather_threat_range_miles,
-                minimum=MIN_WEATHER_THREAT_RANGE_MILES,
-                default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
+            current["weather_threat_range_miles"] = clamp_threat_range_miles(
+                weather_threat_range_miles
+            )
+        if weather_lookahead_minutes is not None:
+            current["weather_lookahead_minutes"] = clamp_lookahead_minutes(
+                weather_lookahead_minutes
             )
         if weather_confirm_double_check is not None:
             current["weather_confirm_double_check"] = bool(
@@ -614,6 +714,47 @@ def start_activity_override(kind: str, name: str) -> str | None:
             "kind": kind,
             "name": cleaned,
             "expires_at": expires_at,
+        }
+        _atomic_write(BOT_PROFILE_PATH, current)
+        return cleaned
+
+
+def refresh_activity_override_name(kind: str, name: str) -> str | None:
+    """Update a live override's display name without resetting expiry.
+
+    Returns the new name when Discord presence should change, or None when
+    there is no matching live override, UOD currently wins, or the name is
+    already current.
+    """
+    kind = str(kind or "").strip().lower()
+    cleaned = str(name or "").strip()[:128]
+    if kind not in ACTIVITY_OVERRIDE_KINDS or not cleaned:
+        return None
+
+    with _profile_lock:
+        current = get_bot_profile()
+        uod_on = bool(current.get("activity_override_uod"))
+        weather_on = bool(current.get("activity_override_weather"))
+        existing = current.get("activity_override")
+        if not isinstance(existing, dict) or not _override_is_live(
+            existing, uod_enabled=uod_on, weather_enabled=weather_on
+        ):
+            return None
+        if existing.get("kind") != kind:
+            return None
+        if kind == "weather" and not weather_on:
+            return None
+        if kind == "uod" and not uod_on:
+            return None
+        if existing.get("name") == cleaned:
+            return None
+        expires_at = existing.get("expires_at")
+        if not isinstance(expires_at, str) or not expires_at.strip():
+            return None
+        current["activity_override"] = {
+            "kind": kind,
+            "name": cleaned,
+            "expires_at": expires_at.strip(),
         }
         _atomic_write(BOT_PROFILE_PATH, current)
         return cleaned

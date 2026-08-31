@@ -137,9 +137,42 @@
     setInterval(tick, 1000);
   }
 
+  function formatRangeMiles(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return String(value);
+    return `${parseFloat(n.toFixed(2))} mi`;
+  }
+
+  function formatLookahead(minutes) {
+    const m = Number(minutes);
+    if (!Number.isFinite(m)) return String(minutes);
+    const hours = Math.floor(m / 60);
+    const rem = m % 60;
+    const parts = [];
+    if (hours) parts.push(hours === 1 ? "1 Hour" : `${hours} Hours`);
+    if (rem || !parts.length) parts.push(`${rem} Minutes`);
+    return parts.join(" ");
+  }
+
+  function attachRangeSliders() {
+    document.querySelectorAll(".js-range-slider").forEach((input) => {
+      const label = input.parentElement && input.parentElement.querySelector(".slider-value");
+      if (!label) return;
+      const kind = input.getAttribute("data-format");
+      function update() {
+        if (kind === "lookahead") label.textContent = formatLookahead(input.value);
+        else if (kind === "miles") label.textContent = formatRangeMiles(input.value);
+        else label.textContent = input.value;
+      }
+      input.addEventListener("input", update);
+      update();
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".usage-chart").forEach(renderUsageChart);
     document.querySelectorAll(".log-pane").forEach(attachLogStream);
     attachPollCountdowns();
+    attachRangeSliders();
   });
 })();

@@ -1,4 +1,4 @@
-"""Weather slash commands: change toggle, channel override, show, daily, and auto."""
+"""Weather slash commands: enable toggle, channel override, show, daily, and auto."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import storage
+from admin_state import weather_alert_window_phrase
 from cogs.errors import bot_manager_check, send_manage_guild_error
 from config import log
 from posting import (
@@ -35,12 +36,12 @@ class WeatherCog(commands.Cog):
         self.bot = bot
 
     @weather.command(
-        name="change",
+        name="enable",
         description="Turn campus rain/thunder alerts on or off for this server",
     )
     @app_commands.describe(enabled="True to enable weather alerts, false to disable")
     @bot_manager_check()
-    async def weather_change(
+    async def weather_enable(
         self,
         interaction: discord.Interaction,
         enabled: bool,
@@ -87,18 +88,18 @@ class WeatherCog(commands.Cog):
             else f"<#{channel_id}> (default channel)"
         )
         await interaction.response.send_message(
-            f"Weather alerts enabled. Rain/thunder in the next 2 hours "
+            f"Weather alerts enabled. Rain/thunder in the next {weather_alert_window_phrase()} "
             f"at Texas A&M main campus will be posted in {where}.",
             ephemeral=True,
         )
 
-    @weather_change.error
-    async def weather_change_error(
+    @weather_enable.error
+    async def weather_enable_error(
         self,
         interaction: discord.Interaction,
         error: app_commands.AppCommandError,
     ) -> None:
-        await send_manage_guild_error(interaction, error, "weather change")
+        await send_manage_guild_error(interaction, error, "weather enable")
 
     @weather.command(
         name="channel",
@@ -220,7 +221,8 @@ class WeatherCog(commands.Cog):
         log.info("User %s subscribed to weather DMs", user)
         await interaction.followup.send(
             "Subscribed. When rain or thunder is forecast for Texas A&M main campus "
-            "in the next ~2 hours, I'll DM you an alert. This applies across all "
+            f"in the next {weather_alert_window_phrase()}, I'll DM you an alert. "
+            "This applies across all "
             "servers that use CadetHelper. Use `/weather subscribe false` or "
             "`/subscriptions` to stop.",
             ephemeral=True,
@@ -375,7 +377,7 @@ class WeatherCog(commands.Cog):
         except Exception:
             log.exception("Failed to build radar GIF for /weather_alert")
 
-        ok = await send_weather_to_channel(
+        posted = await send_weather_to_channel(
             channel_id,
             summary,
             retrieved_at=threat.get("retrieved_at"),
@@ -392,10 +394,10 @@ class WeatherCog(commands.Cog):
             interaction.user,
             interaction.guild.id,
             channel_id,
-            ok,
+            posted is not None,
             threat.get("kinds") or [],
         )
-        if ok:
+        if posted:
             await interaction.followup.send(
                 f"Weather alert posted in <#{channel_id}>"
                 + (" with radar GIF." if gif_bytes else " (radar GIF unavailable)."),

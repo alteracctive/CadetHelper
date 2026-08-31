@@ -19,6 +19,7 @@ from config import (
     CENTRAL_TZ,
     log,
 )
+from admin_state import weather_alert_window_phrase
 from embeds import widen_embed
 from bus import (
     BusRoute,
@@ -98,7 +99,7 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
             "`/subscriptions` — same UOD toggle plus weather/bus (also works in DMs)\n\n"
             "**Manage Server** or **Bot Admin**\n"
             "`/uod channel` — set UOD channel (default if unset, else override)\n"
-            "`/uod change` — turn UOD change alerts on or off\n"
+            "`/uod enable` — turn UOD change alerts on or off\n"
             "`/uod daily` — choose which weekdays allow UOD change alerts\n"
             "`/uod auto` — schedule auto UOD times (Central Time; overrides daily)\n"
             "`/uod_forced` — fetch live UOD from the Corps site, update storage, "
@@ -111,12 +112,12 @@ _HELP_TABS: dict[HelpTab, tuple[str, str]] = {
         (
             "Opt-in rain/thunder alerts for Texas A&M main campus (NWS).\n\n"
             "**Anyone**\n"
-            "`/weather show` — live 2-hour outlook, Corps flag, and 3-hour radar GIF\n"
+            "`/weather show` — live campus outlook, Corps flag, and 3-hour radar GIF\n"
             "`/weather subscribe` — DM you on rain/thunder alerts "
             "(global across servers; requires `true`/`false`)\n"
             "`/subscriptions` — same weather toggle plus UOD/bus (also works in DMs)\n\n"
             "**Manage Server** or **Bot Admin**\n"
-            "`/weather change` — turn campus weather alerts on or off\n"
+            "`/weather enable` — turn campus weather alerts on or off\n"
             "`/weather channel` — set a weather channel override "
             "(otherwise uses the default Channel from `/setup`)\n"
             "`/weather daily` — choose which weekdays allow weather change alerts\n"
@@ -358,7 +359,7 @@ def subscriptions_embed(user_id: int) -> discord.Embed:
                 "(day starts 7:00 AM CT).\n\n"
                 f"**Weather alert DMs:** {weather_line}\n"
                 "Alert when rain/thunder is forecast for Texas A&M main campus "
-                "(~2 hour window).\n\n"
+                f"(next {weather_alert_window_phrase()}).\n\n"
                 f"**Bus ETA DMs** ({len(bus_subs)}/"
                 f"{BUS_MAX_SUBSCRIPTIONS_PER_USER})\n"
                 f"{bus_listing}\n\n"
@@ -705,7 +706,8 @@ def setup_embed(guild: discord.Guild, step: SetupStep = "admins") -> discord.Emb
                     "Optional: pick a channel just for rain/thunder alerts. "
                     "Otherwise the default Channel is used.\n\n"
                     "Toggle whether the bot posts when rain/thunder is forecast "
-                    "for campus in the next ~2 hours, then tap **Next**."
+                    f"for campus in the next {weather_alert_window_phrase()}, "
+                    "then tap **Next**."
                 ),
                 color=AGGIE_MAROON,
             )

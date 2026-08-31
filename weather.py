@@ -199,8 +199,9 @@ def evaluate_threat(
     local_precip: bool | None = None,
     local_onset: datetime | None = None,
     threat_range_miles: float | None = None,
+    lookahead_minutes: int | None = None,
 ) -> dict[str, Any]:
-    """Evaluate rain/thunder threat and temp/PoP range in the next N hours.
+    """Evaluate rain/thunder threat and temp/PoP range in the alert window.
 
     Returns ``{active, kinds, summary, retrieved_at, temp_high, temp_low,
     pop_max, pop_min, expected_at?, expected_text?}``. Temperatures are
@@ -208,6 +209,7 @@ def evaluate_threat(
     provided (IEM HRRR within threat radius), ``active`` requires local
     reflectivity — NWS alone cannot raise an alert. ``local_onset`` is the
     first HRRR valid time with campus precip (used for “expected around…”).
+    Automatic alerts only fire when precip is inside ``lookahead_minutes``.
     """
     now = now or datetime.now(timezone.utc)
     range_miles = (
@@ -215,11 +217,15 @@ def evaluate_threat(
         if isinstance(threat_range_miles, (int, float)) and threat_range_miles > 0
         else float(WEATHER_THREAT_RANGE_MILES)
     )
+    lookahead = (
+        int(lookahead_minutes)
+        if isinstance(lookahead_minutes, (int, float)) and int(lookahead_minutes) > 0
+        else int(WEATHER_LOOKAHEAD_MINUTES)
+    )
     window_start = now
-    window_end = now + timedelta(minutes=WEATHER_LOOKAHEAD_MINUTES)
+    window_end = now + timedelta(minutes=lookahead)
     retrieved_at = now.replace(microsecond=0).isoformat()
-    hours = WEATHER_LOOKAHEAD_MINUTES // 60
-    window_label = f"{hours} hour" if hours == 1 else f"{hours} hours"
+    window_label = _forecast_window_label(lookahead)
 
     matched_kinds: set[str] = set()
     summaries: list[str] = []
@@ -305,6 +311,7 @@ def evaluate_threat(
         "pop_max": max(pops) if pops else None,
         "pop_min": min(pops) if pops else None,
         "threat_range_miles": range_miles,
+        "lookahead_minutes": lookahead,
     }
     if expected_at is not None and active:
         out["expected_at"] = expected_at.astimezone(timezone.utc).replace(
@@ -490,21 +497,37 @@ def _format_corps_flag_block(flag: dict[str, Any] | None) -> str | None:
 def _configured_threat_range_miles() -> float:
     """Admin-tunable detection radius (miles); falls back to config default."""
     try:
-        from admin_state import get_polling_settings
+        from admin_state import clamp_threat_range_miles, get_polling_settings
 
-        return float(get_polling_settings()["weather_threat_range_miles"])
+        return clamp_threat_range_miles(
+            get_polling_settings()["weather_threat_range_miles"]
+        )
     except Exception:
         return float(WEATHER_THREAT_RANGE_MILES)
 
 
+def _configured_lookahead_minutes() -> int:
+    """Admin-tunable alert window (minutes); falls back to config default."""
+    try:
+        from admin_state import clamp_lookahead_minutes, get_polling_settings
+
+        return clamp_lookahead_minutes(
+            get_polling_settings()["weather_lookahead_minutes"]
+        )
+    except Exception:
+        return int(WEATHER_LOOKAHEAD_MINUTES)
+
+
 async def fetch_weather_threat() -> dict[str, Any]:
-    """Live-fetch NWS hourly + local HRRR and evaluate the next-2-hour threat.
+    """Live-fetch NWS hourly + local HRRR and evaluate the alert window.
 
     Alerts require IEM HRRR simulated reflectivity inside the configured
-    threat radius of campus (default ``WEATHER_THREAT_RANGE_MILES``). Also
-    best-effort fetches Corps heat-index flag status (``flag`` key; may be None).
+    threat radius of campus during the admin-tunable lookahead (Actions →
+    Weather; default ``WEATHER_LOOKAHEAD_MINUTES``). Also best-effort fetches
+    Corps heat-index flag status (``flag`` key; may be None).
     """
     range_miles = _configured_threat_range_miles()
+    lookahead = _configured_lookahead_minutes()
     async with aiohttp.ClientSession(headers=HTTP_HEADERS) as session:
         periods = await _fetch_hourly_periods(session)
         try:
@@ -514,7 +537,9 @@ async def fetch_weather_threat() -> dict[str, Any]:
             flag = None
         try:
             local_onset = await _campus_hrrr_precip_onset(
-                session, range_miles=range_miles
+                session,
+                range_miles=range_miles,
+                lookahead_minutes=lookahead,
             )
             local_precip: bool | None = local_onset is not None
         except Exception:
@@ -526,6 +551,7 @@ async def fetch_weather_threat() -> dict[str, Any]:
         local_precip=local_precip,
         local_onset=local_onset,
         threat_range_miles=range_miles,
+        lookahead_minutes=lookahead,
     )
     result["flag"] = flag
     result["local_precip"] = local_precip
@@ -1036,7 +1062,7 @@ async def fetch_radar_map_gif(
 
     Uses Iowa State IEM NCEP HRRR simulated reflectivity forecast rasters (free,
     no API key). Frames start at the forecast minute valid “now” and step through
-    the GIF lookahead window (detection/alerts still use the 2-hour threat window).
+    the GIF lookahead window (detection/alerts use the admin-tunable threat window).
     Native HRRR steps are 15 minutes; mid-frames are blended to the configured GIF
     interval. OSM is fetched once and composited under each radar crop.
     """
@@ -1208,9 +1234,15 @@ def _parse_retrieved_at(value: str | None) -> datetime | None:
     return _parse_iso(value)
 
 
-def _forecast_window_label() -> str:
-    hours = WEATHER_LOOKAHEAD_MINUTES // 60
-    return f"{hours} hour" if hours == 1 else f"{hours} hours"
+def _forecast_window_label(minutes: int | None = None) -> str:
+    from admin_state import format_lookahead_minutes
+
+    mins = (
+        int(minutes)
+        if isinstance(minutes, (int, float)) and int(minutes) > 0
+        else _configured_lookahead_minutes()
+    )
+    return format_lookahead_minutes(mins)
 
 
 def build_weather_embed(

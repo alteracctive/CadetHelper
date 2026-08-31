@@ -1376,6 +1376,77 @@ def _parse_notified_user_ids(raw: Any) -> list[int]:
     return _parse_user_id_list(raw)
 
 
+def _parse_weather_alert_posts(raw: Any) -> list[dict[str, Any]]:
+    """Automatic weather-alert Discord messages for the current threat episode."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "").strip().lower()
+        try:
+            message_id = int(item.get("message_id"))
+        except (TypeError, ValueError):
+            continue
+        if kind == "channel":
+            try:
+                channel_id = int(item.get("channel_id"))
+            except (TypeError, ValueError):
+                continue
+            key = ("channel", channel_id, message_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            post: dict[str, Any] = {
+                "kind": "channel",
+                "channel_id": channel_id,
+                "message_id": message_id,
+            }
+            try:
+                post["guild_id"] = int(item["guild_id"])
+            except (TypeError, ValueError, KeyError):
+                pass
+            out.append(post)
+        elif kind == "dm":
+            try:
+                user_id = int(item.get("user_id"))
+            except (TypeError, ValueError):
+                continue
+            key = ("dm", user_id, message_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                {
+                    "kind": "dm",
+                    "user_id": user_id,
+                    "message_id": message_id,
+                }
+            )
+    return out
+
+
+def _weather_alert_post_key(post: dict[str, Any]) -> tuple[Any, ...] | None:
+    kind = post.get("kind")
+    try:
+        message_id = int(post.get("message_id"))
+    except (TypeError, ValueError):
+        return None
+    if kind == "channel":
+        try:
+            return ("channel", int(post.get("channel_id")), message_id)
+        except (TypeError, ValueError):
+            return None
+    if kind == "dm":
+        try:
+            return ("dm", int(post.get("user_id")), message_id)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def _parse_poll_timestamp(raw: Any) -> datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -1443,6 +1514,9 @@ def get_last_weather_threat() -> dict[str, Any] | None:
     expected_text = raw.get("expected_text")
     if isinstance(expected_text, str) and expected_text.strip():
         out["expected_text"] = expected_text.strip()
+    posts = _parse_weather_alert_posts(raw.get("alert_posts"))
+    if posts:
+        out["alert_posts"] = posts
     if raw.get("confirm_pending"):
         out["confirm_pending"] = True
         first_seen = raw.get("confirm_first_seen_at")
@@ -1509,6 +1583,65 @@ def mark_weather_users_notified(user_ids: list[int]) -> None:
     _save_global(data)
 
 
+def record_weather_alert_posts(posts: list[dict[str, Any]]) -> None:
+    """Append automatic weather-alert message locations for later edits."""
+    parsed = _parse_weather_alert_posts(posts)
+    if not parsed:
+        return
+    data = _load_global()
+    raw = data.get("last_weather_threat")
+    if not isinstance(raw, dict) or not raw.get("active"):
+        return
+    current = _parse_weather_alert_posts(raw.get("alert_posts"))
+    seen = {
+        key
+        for key in (_weather_alert_post_key(post) for post in current)
+        if key is not None
+    }
+    changed = False
+    for post in parsed:
+        key = _weather_alert_post_key(post)
+        if key is None or key in seen:
+            continue
+        seen.add(key)
+        current.append(post)
+        changed = True
+    if not changed:
+        return
+    raw["alert_posts"] = current
+    data["last_weather_threat"] = raw
+    _save_global(data)
+
+
+def drop_weather_alert_posts(posts: list[dict[str, Any]]) -> None:
+    """Remove automatic weather-alert messages that can no longer be edited."""
+    drop_keys = {
+        key
+        for key in (_weather_alert_post_key(post) for post in posts)
+        if key is not None
+    }
+    if not drop_keys:
+        return
+    data = _load_global()
+    raw = data.get("last_weather_threat")
+    if not isinstance(raw, dict) or not raw.get("active"):
+        return
+    current = _parse_weather_alert_posts(raw.get("alert_posts"))
+    kept = [
+        post
+        for post in current
+        if _weather_alert_post_key(post) not in drop_keys
+    ]
+    if len(kept) == len(current):
+        return
+    if kept:
+        raw["alert_posts"] = kept
+    else:
+        raw.pop("alert_posts", None)
+    data["last_weather_threat"] = raw
+    _save_global(data)
+
+
 def set_last_weather_threat(
     *,
     active: bool,
@@ -1527,11 +1660,13 @@ def set_last_weather_threat(
 ) -> str:
     """Persist weather threat state. Returns the ISO-8601 UTC ``retrieved_at``.
 
-    Clears ``notified_guild_ids`` and ``notified_user_ids`` when the threat is
-    inactive or when a new onset begins (inactive → active). Preserves both
-    lists while a threat stays active so sleeptime catch-up / DM dedupe can
-    avoid re-alerting. Optional NWS temp/PoP, Corps flag, and precip onset
-    timing are kept for the admin dashboard snapshot.
+    Clears ``notified_guild_ids``, ``notified_user_ids``, and ``alert_posts``
+    when the threat is inactive or when a new onset begins (inactive →
+    active). Preserves those lists while a threat stays active so sleeptime
+    catch-up / DM dedupe can avoid re-alerting, and so later polls can edit
+    the original Discord messages when expected rain/thunder timing changes.
+    Optional NWS temp/PoP, Corps flag, and precip onset timing are kept for
+    the admin dashboard snapshot.
 
     ``confirm_pending`` holds a first HRRR hit while waiting for a second
     independent check (Actions → Weather double-check). ``active`` stays
@@ -1548,9 +1683,11 @@ def set_last_weather_threat(
     if active and prev_active and isinstance(prev, dict):
         notified = _parse_notified_guild_ids(prev.get("notified_guild_ids"))
         notified_users = _parse_notified_user_ids(prev.get("notified_user_ids"))
+        alert_posts = _parse_weather_alert_posts(prev.get("alert_posts"))
     else:
         notified = []
         notified_users = []
+        alert_posts = []
     entry: dict[str, Any] = {
         "active": bool(active),
         "kinds": cleaned_kinds,
@@ -1559,6 +1696,8 @@ def set_last_weather_threat(
         "notified_guild_ids": notified,
         "notified_user_ids": notified_users,
     }
+    if alert_posts:
+        entry["alert_posts"] = alert_posts
     if temp_high is not None:
         entry["temp_high"] = int(temp_high)
     if temp_low is not None:

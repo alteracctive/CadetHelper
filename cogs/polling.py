@@ -32,6 +32,7 @@ from config import (
 from posting import (
     broadcast_uod,
     broadcast_weather,
+    refresh_weather_alert_posts,
     send_bus_to_user,
     send_uod_to_channel,
     send_weather_to_channel,
@@ -80,6 +81,24 @@ async def apply_weather_activity_override(bot: commands.Bot, threat: dict) -> No
         await _set_watching(bot, name)
 
 
+async def refresh_weather_activity_override(bot: commands.Bot, threat: dict) -> None:
+    from admin_state import (
+        format_weather_activity_override,
+        refresh_activity_override_name,
+    )
+
+    kinds = threat.get("kinds") if isinstance(threat.get("kinds"), list) else []
+    expected = threat.get("expected_text")
+    label = format_weather_activity_override(
+        expected_text=expected if isinstance(expected, str) else None,
+        kinds=[str(k) for k in kinds],
+    )
+    name = refresh_activity_override_name("weather", label)
+    if name:
+        log.info("Activity override (weather) updated → Watching %s", name)
+        await _set_watching(bot, name)
+
+
 async def wait_until_polling_window(*, allow_overnight: bool = False) -> None:
     """Block until Central Time is at/after ``POLLING_DAY_START_HOUR`` (default 7 AM).
 
@@ -122,6 +141,12 @@ def _parse_weather_confirm_first_seen(previous: dict | None) -> datetime | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+def _expected_text_value(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
 
 
 class PollingCog(commands.Cog):
@@ -490,7 +515,7 @@ class PollingCog(commands.Cog):
 
     @tasks.loop(minutes=1)
     async def check_weather(self) -> None:
-        """Rising-edge rain/thunder alerts for the next 2 hours at TAMU."""
+        """Rising-edge rain/thunder alerts within the configured lookahead."""
         settings = get_polling_settings()
         interval = weather_poll_interval_minutes(settings)
         confirm_enabled = bool(settings.get("weather_confirm_double_check"))
@@ -550,6 +575,14 @@ class PollingCog(commands.Cog):
         previous = storage.get_last_weather_threat()
         was_active = bool(previous and previous.get("active"))
         pending = bool(previous and previous.get("confirm_pending"))
+        prev_expected_text = _expected_text_value(
+            previous.get("expected_text") if isinstance(previous, dict) else None
+        )
+        prev_alert_posts = (
+            list(previous.get("alert_posts") or [])
+            if isinstance(previous, dict)
+            else []
+        )
 
         weather_snapshot = {
             "temp_high": threat.get("temp_high"),
@@ -644,6 +677,28 @@ class PollingCog(commands.Cog):
         )
         if sent:
             log.info("Weather alert posted to %s channel(s)", sent)
+
+        new_expected_text = _expected_text_value(threat.get("expected_text"))
+        if was_active and new_expected_text != prev_expected_text:
+            edited = await refresh_weather_alert_posts(
+                prev_alert_posts,
+                threat["summary"],
+                retrieved_at=retrieved_at,
+                flag=threat.get("flag")
+                if isinstance(threat.get("flag"), dict)
+                else None,
+                temp_high=threat.get("temp_high"),
+                temp_low=threat.get("temp_low"),
+                pop_max=threat.get("pop_max"),
+                pop_min=threat.get("pop_min"),
+                expected_text=threat.get("expected_text"),
+            )
+            log.info(
+                "Weather expected time updated to %s; edited %s alert(s)",
+                new_expected_text or "(none)",
+                edited,
+            )
+            await refresh_weather_activity_override(self.bot, threat)
 
     @check_weather.before_loop
     async def before_check_weather(self) -> None:

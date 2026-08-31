@@ -427,6 +427,27 @@ label.check input {
   margin-top: 0.2rem;
 }
 
+.slider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  max-width: 560px;
+  margin-top: 0.3rem;
+}
+
+.slider-row input[type="range"] {
+  flex: 1;
+  min-width: 8rem;
+  accent-color: var(--maroon);
+}
+
+.slider-value {
+  min-width: 7.5rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 pre.json {
   overflow: auto;
   max-height: 70vh;

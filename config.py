@@ -37,7 +37,7 @@ BUS_MAX_SUBSCRIPTIONS_PER_USER = 10
 BUS_MAP_OUTPUT_SIZE = 512
 BUS_MAP_MAX_TILES = 25  # OSM stitch budget when rendering a route map
 AGGIE_SPIRIT_BASE = "https://aggiespirit.ts.tamu.edu"
-WEATHER_LOOKAHEAD_MINUTES = 120  # rain/thunder detection + temp high/low window
+WEATHER_LOOKAHEAD_MINUTES = 120  # default rain/thunder detection window (admin-tunable)
 WEATHER_POP_THRESHOLD = 50
 # Threat detection uses IEM HRRR reflectivity inside this radius of campus
 WEATHER_THREAT_RANGE_MILES = 5
@@ -61,7 +61,7 @@ WEATHER_MAP_RANGE_MILES = 15
 WEATHER_MAP_BASE_ZOOM = 10  # OSM basemap detail
 WEATHER_MAP_OUTPUT_SIZE = 512
 # Radar loop GIF: IEM HRRR forecast (~3h ahead); blend 15-min steps to 5-min frames
-# Detection/alerts still use WEATHER_LOOKAHEAD_MINUTES (2 hours).
+# Detection/alerts use admin-tunable weather_lookahead_minutes (default 2 hours).
 WEATHER_MAP_GIF_LOOKAHEAD_MINUTES = 180
 WEATHER_MAP_GIF_INTERVAL_MINUTES = 5
 WEATHER_MAP_GIF_FRAME_MS = 350

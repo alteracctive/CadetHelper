@@ -109,11 +109,41 @@
     </label>
     <p class="muted">Integer only. Minimum 5 minutes (default 10).</p>
     <label>
-      Rain/thunder detection range (miles)
-      <input type="number" name="weather_threat_range_miles" min="1" step="1" required
-             value="{{ profile.weather_threat_range_miles }}">
+      Rain/thunder detection range
+      <div class="slider-row">
+        <span class="muted">{{ weather_range_min|range_miles }} mi</span>
+        <input type="range" name="weather_threat_range_miles"
+               min="{{ weather_range_min }}" max="{{ weather_range_max }}"
+               step="{{ weather_range_step }}" required
+               value="{{ profile.weather_threat_range_miles }}"
+               class="js-range-slider" data-format="miles">
+        <span class="muted">{{ weather_range_max|range_miles }} mi</span>
+        <strong class="slider-value">{{ profile.weather_threat_range_miles|range_miles }} mi</strong>
+      </div>
     </label>
-    <p class="muted">Integer only. Minimum 1 mile (default 5). HRRR reflectivity inside this radius of campus can raise an alert.</p>
+    <p class="muted">
+      HRRR reflectivity inside this radius of campus can raise an automatic alert.
+      {{ weather_range_min|range_miles }}–{{ weather_range_max|range_miles }} miles
+      in {{ weather_range_step|range_miles }}-mile steps (default {{ weather_range_max|range_miles }}).
+    </p>
+    <label>
+      Automatic alert window
+      <div class="slider-row">
+        <span class="muted">{{ weather_lookahead_min|lookahead_label }}</span>
+        <input type="range" name="weather_lookahead_minutes"
+               min="{{ weather_lookahead_min }}" max="{{ weather_lookahead_max }}"
+               step="{{ weather_lookahead_step }}" required
+               value="{{ profile.weather_lookahead_minutes }}"
+               class="js-range-slider" data-format="lookahead">
+        <span class="muted">{{ weather_lookahead_max|lookahead_label }}</span>
+        <strong class="slider-value">{{ profile.weather_lookahead_minutes|lookahead_label }}</strong>
+      </div>
+    </label>
+    <p class="muted">
+      The bot only sends automatic rain/thunder alerts when precipitation is expected
+      on campus within this window. 15 minutes to 2 hours in 15-minute steps
+      (default 2 hours).
+    </p>
     <label class="check">
       <input type="checkbox" name="weather_night_slowdown" value="1" {% if profile.weather_night_slowdown %}checked{% endif %}>
       Night slowdown: poll every 1 hour from 18:00–05:00 CT
