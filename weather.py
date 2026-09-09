@@ -39,6 +39,7 @@ from config import (
     WEATHER_MAP_GIF_LOOKAHEAD_MINUTES,
     WEATHER_MAP_OUTPUT_SIZE,
     WEATHER_MAP_RANGE_MILES,
+    WEATHER_MIN_DBZ,
     WEATHER_POP_THRESHOLD,
     WEATHER_THREAT_RANGE_MILES,
     log,
@@ -206,10 +207,12 @@ def evaluate_threat(
     Returns ``{active, kinds, summary, retrieved_at, temp_high, temp_low,
     pop_max, pop_min, expected_at?, expected_text?}``. Temperatures are
     Fahrenheit when present on NWS hourly periods. When ``local_precip`` is
-    provided (IEM HRRR within threat radius), ``active`` requires local
-    reflectivity — NWS alone cannot raise an alert. ``local_onset`` is the
-    first HRRR valid time with campus precip (used for “expected around…”).
-    Automatic alerts only fire when precip is inside ``lookahead_minutes``.
+    provided (IEM HRRR within threat radius at/above the dBZ threshold),
+    ``active`` requires that hit — NWS alone cannot raise an alert. If the
+    HRRR check fails (``local_precip is None``), ``active`` stays false so
+    NWS PoP cannot fan out false alarms. ``local_onset`` is the first HRRR
+    valid time with campus precip (used for “expected around…”). Automatic
+    alerts only fire when precip is inside ``lookahead_minutes``.
     """
     now = now or datetime.now(timezone.utc)
     range_miles = (
@@ -285,15 +288,15 @@ def evaluate_threat(
         )
         expected_at = None
     else:
-        # Legacy / tests: NWS-only evaluation.
-        kinds_list = sorted(matched_kinds)
-        active = bool(kinds_list)
-        summary = "; ".join(summaries) if summaries else (
-            "Precipitation likely"
-            if kinds_list
-            else f"No rain or thunder expected in the next {window_label}"
+        # HRRR unavailable: keep NWS text for display, but do not alert.
+        # Central Texas PoP ≥ 50% is a frequent false alarm without radar.
+        kinds_list = []
+        active = False
+        nws_text = "; ".join(summaries) if summaries else (
+            f"no rain or thunder in the next {window_label}"
         )
-        expected_at = nws_onset if active else None
+        summary = f"Campus radar check unavailable; NWS: {nws_text}"
+        expected_at = None
 
     expected_text = (
         _format_precip_expected(expected_at, kinds_list, now=now)
@@ -518,16 +521,27 @@ def _configured_lookahead_minutes() -> int:
         return int(WEATHER_LOOKAHEAD_MINUTES)
 
 
+def _configured_min_dbz() -> int:
+    """Admin-tunable minimum reflectivity (dBZ); falls back to config default."""
+    try:
+        from admin_state import clamp_min_dbz, get_polling_settings
+
+        return clamp_min_dbz(get_polling_settings()["weather_min_dbz"])
+    except Exception:
+        return int(WEATHER_MIN_DBZ)
+
+
 async def fetch_weather_threat() -> dict[str, Any]:
     """Live-fetch NWS hourly + local HRRR and evaluate the alert window.
 
-    Alerts require IEM HRRR simulated reflectivity inside the configured
-    threat radius of campus during the admin-tunable lookahead (Actions →
-    Weather; default ``WEATHER_LOOKAHEAD_MINUTES``). Also best-effort fetches
+    Alerts require IEM HRRR simulated reflectivity at/above the dBZ
+    threshold inside the configured threat radius of campus during the
+    admin-tunable lookahead (Actions → Weather). Also best-effort fetches
     Corps heat-index flag status (``flag`` key; may be None).
     """
     range_miles = _configured_threat_range_miles()
     lookahead = _configured_lookahead_minutes()
+    min_dbz = _configured_min_dbz()
     async with aiohttp.ClientSession(headers=HTTP_HEADERS) as session:
         periods = await _fetch_hourly_periods(session)
         try:
@@ -540,10 +554,13 @@ async def fetch_weather_threat() -> dict[str, Any]:
                 session,
                 range_miles=range_miles,
                 lookahead_minutes=lookahead,
+                min_dbz=min_dbz,
             )
             local_precip: bool | None = local_onset is not None
         except Exception:
-            log.exception("Failed to check local HRRR precip; falling back to NWS-only")
+            log.exception(
+                "Failed to check local HRRR precip; not alerting (NWS-only is too noisy)"
+            )
             local_onset = None
             local_precip = None
     result = evaluate_threat(
@@ -755,23 +772,110 @@ def _hrrr_forecast_minutes(
     return minutes
 
 
-def _hrrr_crop_has_precip(crop: Image.Image) -> bool:
-    """True if an indexed HRRR crop has any non-zero reflectivity."""
-    if crop.mode == "P":
-        extrema = crop.getextrema()
-        if isinstance(extrema, tuple) and len(extrema) == 2:
-            return int(extrema[1]) > 0
-    rgba = crop.convert("RGBA")
-    # Sample for speed on larger crops.
-    step = max(1, min(rgba.width, rgba.height) // 64)
-    px = rgba.load()
-    assert px is not None
-    for y in range(0, rgba.height, step):
-        for x in range(0, rgba.width, step):
-            r, g, b, a = px[x, y]
-            if a > 10 and (r + g + b) > 0:
-                return True
-    return False
+def _haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in miles."""
+    radius = 3958.7613
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dlat = p2 - p1
+    dlon = math.radians(lon2 - lon1)
+    chord = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(p1) * math.cos(p2) * math.sin(dlon / 2) ** 2
+    )
+    return 2 * radius * math.asin(min(1.0, math.sqrt(chord)))
+
+
+def _hrrr_index_to_dbz(index: int) -> float | None:
+    """Map IEM HRRR REFD / N0Q palette index to dBZ.
+
+    Index 0 is missing. Index 1 is -32 dBZ, then +0.5 dBZ per step
+    (https://mesonet.agron.iastate.edu/GIS/rasters.php?rid=2).
+    """
+    if index <= 0:
+        return None
+    return -32.0 + (index - 1) * 0.5
+
+
+def _hrrr_pixel_dbz(img: Image.Image, col: int, row: int) -> float | None:
+    """Reflectivity at ``(col, row)``, or None when missing / out of bounds."""
+    if col < 0 or row < 0 or col >= img.width or row >= img.height:
+        return None
+    src = img.load()
+    assert src is not None
+    if img.mode == "P":
+        return _hrrr_index_to_dbz(int(src[col, row]))
+    pixel = src[col, row]
+    if isinstance(pixel, int):
+        return _hrrr_index_to_dbz(pixel)
+    # RGB(A) fallback: treat fully transparent / black as missing.
+    if isinstance(pixel, tuple) and len(pixel) >= 3:
+        r, g, b = int(pixel[0]), int(pixel[1]), int(pixel[2])
+        a = int(pixel[3]) if len(pixel) > 3 else 255
+        if a <= 10 or (r + g + b) == 0:
+            return None
+        # Cannot recover dBZ from a already-composited RGB crop.
+        return 0.0
+    return None
+
+
+def _hrrr_campus_max_dbz(
+    img: Image.Image,
+    *,
+    lat: float,
+    lon: float,
+    range_miles: float,
+    ul_x: float,
+    ul_y: float,
+    x_res: float,
+    y_res: float,
+) -> float | None:
+    """Highest dBZ whose pixel center (or the campus pixel) is in range.
+
+    IEM HRRR REFD is ~0.02° (~1.2 mi at College Station), so a sub-mile
+    radius still inspects the pixel that contains campus. Neighbor pixels
+    are included only when their centers fall inside ``range_miles``.
+    """
+    if x_res == 0 or y_res == 0:
+        return None
+    campus_col = int(math.floor((lon - ul_x) / x_res))
+    campus_row = int(math.floor((lat - ul_y) / y_res))
+    dlat, dlon = _miles_to_deg(lat, range_miles)
+    west, east = lon - dlon, lon + dlon
+    north, south = lat + dlat, lat - dlat
+    c0 = int(math.floor((west - ul_x) / x_res)) - 1
+    c1 = int(math.floor((east - ul_x) / x_res)) + 1
+    r0 = int(math.floor((north - ul_y) / y_res)) - 1
+    r1 = int(math.floor((south - ul_y) / y_res)) + 1
+    col_lo, col_hi = min(c0, c1), max(c0, c1)
+    row_lo, row_hi = min(r0, r1), max(r0, r1)
+
+    max_dbz: float | None = None
+    seen: set[tuple[int, int]] = set()
+
+    def _consider(col: int, row: int, *, require_in_range: bool) -> None:
+        nonlocal max_dbz
+        key = (col, row)
+        if key in seen:
+            return
+        seen.add(key)
+        if require_in_range:
+            center_lon = ul_x + (col + 0.5) * x_res
+            center_lat = ul_y + (row + 0.5) * y_res
+            if _haversine_miles(lat, lon, center_lat, center_lon) > range_miles:
+                return
+        dbz = _hrrr_pixel_dbz(img, col, row)
+        if dbz is None:
+            return
+        if max_dbz is None or dbz > max_dbz:
+            max_dbz = dbz
+
+    # Always sample the pixel that contains campus (sub-pixel radii).
+    _consider(campus_col, campus_row, require_in_range=False)
+    for row in range(row_lo, row_hi + 1):
+        for col in range(col_lo, col_hi + 1):
+            _consider(col, row, require_in_range=True)
+    return max_dbz
 
 
 async def _load_hrrr_georef(
@@ -813,8 +917,9 @@ async def _campus_hrrr_precip_onset(
     lon: float = TAMU_LON,
     range_miles: float = WEATHER_THREAT_RANGE_MILES,
     lookahead_minutes: int = WEATHER_LOOKAHEAD_MINUTES,
+    min_dbz: float = WEATHER_MIN_DBZ,
 ) -> datetime | None:
-    """First HRRR valid time with reflectivity inside ``range_miles`` of campus.
+    """First HRRR valid time with ≥ ``min_dbz`` inside ``range_miles`` of campus.
 
     Returns ``None`` when no precip is indicated in the lookahead window.
     """
@@ -825,9 +930,6 @@ async def _campus_hrrr_precip_onset(
         now=now,
         lookahead_minutes=lookahead_minutes,
     )
-    dlat, dlon = _miles_to_deg(lat, range_miles)
-    north, south = lat + dlat, lat - dlat
-    east, west = lon + dlon, lon - dlon
 
     for fmin in forecast_mins:
         url = f"{IEM_HRRR_DIR}/refd_{fmin:04d}.png"
@@ -839,24 +941,26 @@ async def _campus_hrrr_precip_onset(
             log.exception("Failed HRRR precip check for refd_%04d", fmin)
             continue
         raster = Image.open(BytesIO(data))
-        crop = _crop_hrrr_latlon(
+        max_dbz = _hrrr_campus_max_dbz(
             raster,
-            north=north,
-            south=south,
-            east=east,
-            west=west,
+            lat=lat,
+            lon=lon,
+            range_miles=range_miles,
             ul_x=ul_x,
             ul_y=ul_y,
             x_res=x_res,
             y_res=y_res,
         )
-        if _hrrr_crop_has_precip(crop):
+        if max_dbz is not None and max_dbz >= min_dbz:
             valid_at = init + timedelta(minutes=fmin)
             log.info(
-                "HRRR precip within %.1f mi of campus at F%04d (%s)",
+                "HRRR precip within %.1f mi of campus at F%04d (%s) "
+                "max=%.1f dBZ (threshold %.0f)",
                 range_miles,
                 fmin,
                 valid_at.isoformat(),
+                max_dbz,
+                min_dbz,
             )
             return valid_at
     return None

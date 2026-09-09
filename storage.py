@@ -1522,6 +1522,9 @@ def get_last_weather_threat() -> dict[str, Any] | None:
         first_seen = raw.get("confirm_first_seen_at")
         if first_seen:
             out["confirm_first_seen_at"] = str(first_seen)
+        hrrr_init = raw.get("confirm_hrrr_init")
+        if isinstance(hrrr_init, str) and hrrr_init.strip():
+            out["confirm_hrrr_init"] = hrrr_init.strip()
     return out
 
 
@@ -1657,6 +1660,7 @@ def set_last_weather_threat(
     expected_text: str | None = None,
     confirm_pending: bool = False,
     confirm_first_seen_at: str | None = None,
+    confirm_hrrr_init: str | None = None,
 ) -> str:
     """Persist weather threat state. Returns the ISO-8601 UTC ``retrieved_at``.
 
@@ -1668,9 +1672,10 @@ def set_last_weather_threat(
     Optional NWS temp/PoP, Corps flag, and precip onset timing are kept for
     the admin dashboard snapshot.
 
-    ``confirm_pending`` holds a first HRRR hit while waiting for a second
-    independent check (Actions → Weather double-check). ``active`` stays
-    False until that confirmation so automatic alerts do not fire yet.
+    ``confirm_pending`` holds a first HRRR hit while waiting for a later
+    forecast frame to agree (Actions → Weather double-check; ~15 minutes).
+    ``active`` stays False until that confirmation so automatic alerts do
+    not fire yet.
     """
     when = retrieved_at or _utc_now_iso()
     cleaned_kinds: list[str] = []
@@ -1718,6 +1723,9 @@ def set_last_weather_threat(
         entry["confirm_first_seen_at"] = str(
             confirm_first_seen_at or when
         )
+        init = str(confirm_hrrr_init or "").strip()
+        if init:
+            entry["confirm_hrrr_init"] = init
     data["last_weather_threat"] = entry
     _save_global(data)
     return when

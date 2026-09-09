@@ -125,6 +125,26 @@
       HRRR reflectivity inside this radius of campus can raise an automatic alert.
       {{ weather_range_min|range_miles }}–{{ weather_range_max|range_miles }} miles
       in {{ weather_range_step|range_miles }}-mile steps (default {{ weather_range_max|range_miles }}).
+      Native HRRR pixels are about 1.2 miles at campus, so 0.25–0.5 mi still inspects the campus pixel.
+    </p>
+    <label>
+      Minimum reflectivity
+      <div class="slider-row">
+        <span class="muted">{{ weather_dbz_min|min_dbz }}</span>
+        <input type="range" name="weather_min_dbz"
+               min="{{ weather_dbz_min }}" max="{{ weather_dbz_max }}"
+               step="{{ weather_dbz_step }}" required
+               value="{{ profile.weather_min_dbz }}"
+               class="js-range-slider" data-format="dbz">
+        <span class="muted">{{ weather_dbz_max|min_dbz }}</span>
+        <strong class="slider-value">{{ profile.weather_min_dbz|min_dbz }}</strong>
+      </div>
+    </label>
+    <p class="muted">
+      Ignore echoes weaker than this. 20 dBZ is light rain; 10 dBZ still catches drizzle
+      and a lot of model noise; 25–30 dBZ is more conservative. The radar GIF still shows
+      all echoes. {{ weather_dbz_min }}–{{ weather_dbz_max }} dBZ in {{ weather_dbz_step }} dBZ steps
+      (default 20).
     </p>
     <label>
       Automatic alert window
@@ -150,7 +170,7 @@
     </label>
     <label class="check">
       <input type="checkbox" name="weather_confirm_double_check" value="1" {% if profile.weather_confirm_double_check %}checked{% endif %}>
-      Confirm rain with two separate checks: do not send an automatic alert until HRRR still shows campus precip on a second fetch about 2 minutes later (both hits must fall within 5 minutes). Cuts brief “rain now” false positives.
+      Confirm rain with two separate checks: do not send an automatic alert until HRRR still shows campus precip on a second fetch about 15 minutes later (one native forecast step, so a different radar frame). Both hits must fall within 20 minutes. A clear second check is treated as a false mixed signal.
     </label>
     <p><button type="submit">Save weather polling</button></p>
   </form>

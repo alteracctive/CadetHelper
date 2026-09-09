@@ -39,6 +39,10 @@ MAX_WEATHER_LOOKAHEAD_MINUTES = 120
 WEATHER_LOOKAHEAD_STEP_MINUTES = 15
 DEFAULT_WEATHER_LOOKAHEAD_MINUTES = 120
 DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK = True
+MIN_WEATHER_MIN_DBZ = 10
+MAX_WEATHER_MIN_DBZ = 40
+WEATHER_MIN_DBZ_STEP = 5
+DEFAULT_WEATHER_MIN_DBZ = 20
 
 MIN_UOD_POLL_MINUTES = 15
 DEFAULT_UOD_POLL_MINUTES = 30
@@ -67,6 +71,7 @@ def _empty_profile() -> dict[str, Any]:
         "weather_night_slowdown": False,
         "weather_threat_range_miles": DEFAULT_WEATHER_THREAT_RANGE_MILES,
         "weather_lookahead_minutes": DEFAULT_WEATHER_LOOKAHEAD_MINUTES,
+        "weather_min_dbz": DEFAULT_WEATHER_MIN_DBZ,
         "weather_confirm_double_check": DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK,
         "uod_poll_minutes": DEFAULT_UOD_POLL_MINUTES,
         "uod_night_slowdown": False,
@@ -120,6 +125,24 @@ def clamp_threat_range_miles(value: Any) -> float:
         step=WEATHER_THREAT_RANGE_STEP_MILES,
         default=DEFAULT_WEATHER_THREAT_RANGE_MILES,
     )
+
+
+def clamp_min_dbz(value: Any) -> int:
+    return int(
+        round(
+            _clamp_stepped(
+                value,
+                minimum=MIN_WEATHER_MIN_DBZ,
+                maximum=MAX_WEATHER_MIN_DBZ,
+                step=WEATHER_MIN_DBZ_STEP,
+                default=DEFAULT_WEATHER_MIN_DBZ,
+            )
+        )
+    )
+
+
+def format_min_dbz(dbz: Any) -> str:
+    return f"{clamp_min_dbz(dbz)} dBZ"
 
 
 def clamp_lookahead_minutes(value: Any) -> int:
@@ -186,6 +209,7 @@ def _normalize_polling_fields(data: dict[str, Any]) -> dict[str, Any]:
         "weather_lookahead_minutes": clamp_lookahead_minutes(
             data.get("weather_lookahead_minutes")
         ),
+        "weather_min_dbz": clamp_min_dbz(data.get("weather_min_dbz")),
         "weather_confirm_double_check": (
             DEFAULT_WEATHER_CONFIRM_DOUBLE_CHECK
             if data.get("weather_confirm_double_check") is None
@@ -571,6 +595,7 @@ def save_bot_profile(
     weather_night_slowdown: bool | None = None,
     weather_threat_range_miles: float | None = None,
     weather_lookahead_minutes: int | None = None,
+    weather_min_dbz: int | None = None,
     weather_confirm_double_check: bool | None = None,
     uod_poll_minutes: int | None = None,
     uod_night_slowdown: bool | None = None,
@@ -609,6 +634,8 @@ def save_bot_profile(
             current["weather_lookahead_minutes"] = clamp_lookahead_minutes(
                 weather_lookahead_minutes
             )
+        if weather_min_dbz is not None:
+            current["weather_min_dbz"] = clamp_min_dbz(weather_min_dbz)
         if weather_confirm_double_check is not None:
             current["weather_confirm_double_check"] = bool(
                 weather_confirm_double_check

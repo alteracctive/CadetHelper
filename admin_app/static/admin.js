@@ -154,6 +154,12 @@
     return parts.join(" ");
   }
 
+  function formatDbz(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return String(value);
+    return `${n} dBZ`;
+  }
+
   function attachRangeSliders() {
     document.querySelectorAll(".js-range-slider").forEach((input) => {
       const label = input.parentElement && input.parentElement.querySelector(".slider-value");
@@ -162,6 +168,7 @@
       function update() {
         if (kind === "lookahead") label.textContent = formatLookahead(input.value);
         else if (kind === "miles") label.textContent = formatRangeMiles(input.value);
+        else if (kind === "dbz") label.textContent = formatDbz(input.value);
         else label.textContent = input.value;
       }
       input.addEventListener("input", update);

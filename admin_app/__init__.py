@@ -29,19 +29,24 @@ from admin_state import (
     ADMIN_LOG_PATH,
     BOT_LOG_PATH,
     MAX_WEATHER_LOOKAHEAD_MINUTES,
+    MAX_WEATHER_MIN_DBZ,
     MAX_WEATHER_THREAT_RANGE_MILES,
     MIN_UOD_POLL_MINUTES,
     MIN_WEATHER_LOOKAHEAD_MINUTES,
+    MIN_WEATHER_MIN_DBZ,
     MIN_WEATHER_POLL_MINUTES,
     MIN_WEATHER_THREAT_RANGE_MILES,
     RADAR_CACHE_PATH,
     WEATHER_LOOKAHEAD_STEP_MINUTES,
+    WEATHER_MIN_DBZ_STEP,
     WEATHER_THREAT_RANGE_STEP_MILES,
     bot_uptime_seconds,
     clamp_lookahead_minutes,
+    clamp_min_dbz,
     clamp_threat_range_miles,
     enqueue_admin_command,
     format_lookahead_minutes,
+    format_min_dbz,
     format_threat_range_miles,
     format_uptime,
     get_admin_command_results,
@@ -78,6 +83,7 @@ def create_app() -> Flask:
     app.jinja_env.filters["ct_time"] = format_ct_with_utc
     app.jinja_env.filters["lookahead_label"] = format_lookahead_minutes
     app.jinja_env.filters["range_miles"] = format_threat_range_miles
+    app.jinja_env.filters["min_dbz"] = format_min_dbz
 
     @app.context_processor
     def _inject_globals() -> dict[str, Any]:
@@ -486,6 +492,9 @@ def create_app() -> Flask:
             weather_lookahead_min=MIN_WEATHER_LOOKAHEAD_MINUTES,
             weather_lookahead_max=MAX_WEATHER_LOOKAHEAD_MINUTES,
             weather_lookahead_step=WEATHER_LOOKAHEAD_STEP_MINUTES,
+            weather_dbz_min=MIN_WEATHER_MIN_DBZ,
+            weather_dbz_max=MAX_WEATHER_MIN_DBZ,
+            weather_dbz_step=WEATHER_MIN_DBZ_STEP,
         )
 
     @app.post("/actions/clear-bus")
@@ -603,6 +612,7 @@ def create_app() -> Flask:
         raw_minutes = (request.form.get("weather_poll_minutes") or "").strip()
         raw_range = (request.form.get("weather_threat_range_miles") or "").strip()
         raw_lookahead = (request.form.get("weather_lookahead_minutes") or "").strip()
+        raw_dbz = (request.form.get("weather_min_dbz") or "").strip()
         try:
             minutes = int(raw_minutes)
         except ValueError:
@@ -617,6 +627,11 @@ def create_app() -> Flask:
             lookahead = int(float(raw_lookahead))
         except ValueError:
             flash("Alert window must be a number of minutes.", "error")
+            return redirect(url_for("actions"))
+        try:
+            min_dbz = int(float(raw_dbz))
+        except ValueError:
+            flash("Minimum reflectivity must be a number of dBZ.", "error")
             return redirect(url_for("actions"))
         if minutes < MIN_WEATHER_POLL_MINUTES:
             flash(
@@ -648,30 +663,45 @@ def create_app() -> Flask:
                 "error",
             )
             return redirect(url_for("actions"))
+        if min_dbz < MIN_WEATHER_MIN_DBZ:
+            flash(
+                f"Minimum reflectivity must be at least {MIN_WEATHER_MIN_DBZ} dBZ.",
+                "error",
+            )
+            return redirect(url_for("actions"))
+        if min_dbz > MAX_WEATHER_MIN_DBZ:
+            flash(
+                f"Minimum reflectivity must be at most {MAX_WEATHER_MIN_DBZ} dBZ.",
+                "error",
+            )
+            return redirect(url_for("actions"))
         range_miles = clamp_threat_range_miles(range_miles)
         lookahead = clamp_lookahead_minutes(lookahead)
+        min_dbz = clamp_min_dbz(min_dbz)
         night = request.form.get("weather_night_slowdown") == "1"
         confirm = request.form.get("weather_confirm_double_check") == "1"
         save_bot_profile(
             weather_poll_minutes=minutes,
             weather_threat_range_miles=range_miles,
             weather_lookahead_minutes=lookahead,
+            weather_min_dbz=min_dbz,
             weather_night_slowdown=night,
             weather_confirm_double_check=confirm,
         )
         cmd_id = enqueue_admin_command("apply_polling_settings")
         _log(
-            "Saved weather polling minutes=%s range=%s lookahead=%s night=%s confirm=%s; queued %s",
+            "Saved weather polling minutes=%s range=%s lookahead=%s dbz=%s night=%s confirm=%s; queued %s",
             minutes,
             range_miles,
             lookahead,
+            min_dbz,
             night,
             confirm,
             cmd_id,
         )
         flash(
             f"Saved weather polling ({minutes} min, {format_threat_range_miles(range_miles)} mi, "
-            f"{format_lookahead_minutes(lookahead).lower()} window"
+            f"{format_lookahead_minutes(lookahead).lower()} window, {format_min_dbz(min_dbz)}"
             f"{'; night slowdown' if night else ''}"
             f"{'; double-check confirm' if confirm else ''}).",
             "ok",

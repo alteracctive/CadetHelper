@@ -143,6 +143,12 @@ def _parse_weather_confirm_first_seen(previous: dict | None) -> datetime | None:
     return dt
 
 
+def _hrrr_init_key(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
 def _expected_text_value(value: object) -> str | None:
     if isinstance(value, str) and value.strip():
         return value.strip()
@@ -550,7 +556,10 @@ class PollingCog(commands.Cog):
                     "Weather confirmation window expired without a second check"
                 )
                 first_seen = None
-            elif age_sec >= WEATHER_CONFIRM_GAP_MINUTES * 60:
+            elif age_sec < WEATHER_CONFIRM_GAP_MINUTES * 60:
+                # Hold until a later HRRR forecast minute (15-min native step).
+                return
+            else:
                 recheck_due = True
 
         if not recheck_due and not self._poll_due(self._last_weather_poll_at, interval):
@@ -595,6 +604,12 @@ class PollingCog(commands.Cog):
         }
 
         if not threat["active"]:
+            if pending and threat.get("local_precip") is None:
+                log.info(
+                    "Weather confirmation fetch failed; keeping pending until "
+                    "a later forecast frame can be checked"
+                )
+                return
             storage.set_last_weather_threat(
                 active=False,
                 kinds=[],
@@ -605,7 +620,7 @@ class PollingCog(commands.Cog):
             )
             if pending:
                 log.info(
-                    "Weather confirmation failed (second check clear); "
+                    "Weather confirmation failed (later check clear); "
                     "treating as a false mixed signal"
                 )
             elif was_active:
@@ -622,14 +637,15 @@ class PollingCog(commands.Cog):
                 retrieved_at=threat["retrieved_at"],
                 confirm_pending=True,
                 confirm_first_seen_at=threat["retrieved_at"],
+                confirm_hrrr_init=_hrrr_init_key(threat.get("hrrr_init")),
                 **weather_snapshot,
             )
             log.info(
-                "Weather threat candidate %s (%s); waiting for a second check "
-                "within %s minutes",
+                "Weather threat candidate %s (%s); waiting %s minutes for a "
+                "later HRRR forecast frame",
                 threat["kinds"],
                 threat["summary"],
-                WEATHER_CONFIRM_WINDOW_MINUTES,
+                WEATHER_CONFIRM_GAP_MINUTES,
             )
             return
 

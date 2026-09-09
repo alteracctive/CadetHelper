@@ -41,9 +41,14 @@ WEATHER_LOOKAHEAD_MINUTES = 120  # default rain/thunder detection window (admin-
 WEATHER_POP_THRESHOLD = 50
 # Threat detection uses IEM HRRR reflectivity inside this radius of campus
 WEATHER_THREAT_RANGE_MILES = 5
-# Automatic alerts: two independent HRRR hits within this window (reduces brief false positives)
-WEATHER_CONFIRM_WINDOW_MINUTES = 5
-WEATHER_CONFIRM_GAP_MINUTES = 2  # wait at least this long between the two checks
+# IEM HRRR REFD uses the N0Q palette (index 0 = missing, 1 = -32 dBZ, +0.5 dBZ/index).
+# Any non-zero index is *not* rain — light drizzle / insects / model noise sit well
+# below 20 dBZ. 20 dBZ is typical light rain; 25–30 is more conservative.
+WEATHER_MIN_DBZ = 20
+# Automatic alerts: two HRRR hits spaced by one native 15-min forecast step
+# (loads a later refd_#### raster instead of re-reading the same frame).
+WEATHER_CONFIRM_WINDOW_MINUTES = 20  # must be > GAP so the 1-minute tick can recheck
+WEATHER_CONFIRM_GAP_MINUTES = 15  # wait at least this long between the two checks
 NWS_POINTS_URL = f"https://api.weather.gov/points/{TAMU_LAT},{TAMU_LON}"
 CORPS_WX_URL = "https://corpswx.dsaapps.tamu.edu/"
 # Iowa State IEM: NCEP HRRR simulated reflectivity forecast rasters (free, no key)

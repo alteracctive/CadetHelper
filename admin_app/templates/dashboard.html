@@ -62,7 +62,7 @@
     </p>
     <p class="compact-line">{{ threat.summary or "" }}</p>
     {% if threat.confirm_pending %}
-    <p class="muted compact-line">Waiting for a second HRRR check within 5 minutes before alerting.</p>
+    <p class="muted compact-line">Waiting for a later HRRR model run (hourly) before alerting. Expires after {{ weather_confirm_window }} minutes if that run does not agree.</p>
     {% endif %}
     {% if threat.expected_text %}
     <p class="compact-line"><strong>Timing:</strong> {{ threat.expected_text }}</p>
