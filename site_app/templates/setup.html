@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}Setup — CadetHelper Documentation{% endblock %}
+{% block description %}Step-by-step server configuration guide for CadetHelper: permissions, /setup wizard, channel routing, schedules, and quiet hours.{% endblock %}
+
+{% block content %}
+<div class="container docs-layout">
+  <aside class="docs-sidebar" aria-label="Setup table of contents">
+    <div class="docs-sidebar-title">Setup Guide</div>
+    <nav class="docs-toc">
+      <a href="#prerequisites">Prerequisites</a>
+      <a href="#wizard">Guided /setup Wizard</a>
+      <a href="#channels">Channel Resolution</a>
+      <a href="#schedules">Daily Filters vs Auto Schedules</a>
+      <a href="#sleeptime">Sleeptime Quiet Hours</a>
+      <a href="#personal">Personal DM Subscriptions</a>
+    </nav>
+  </aside>
+
+  <article class="docs-content">
+    <div class="kicker">DOCUMENTATION // SERVER CONFIGURATION</div>
+    <h1>Server Setup</h1>
+    <p class="docs-lead">
+      CadetHelper stores configuration independently for each Discord server. Server-level automation stays inactive until an administrator completes the <code>/setup</code> wizard.
+    </p>
+
+    <section id="prerequisites" class="doc-section">
+      <h2>1. Prerequisites &amp; Permissions</h2>
+      <p>Invite the bot using the <a href="{{ url_for('invite_page') }}">invite page</a> or the short link <code class="inline-shortlink">/invite</code>. Before running <code>/setup</code>, verify that the bot role has the following permissions in your target alert channels:</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Permission</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>View Channels</code></td>
+              <td>Allows the bot to resolve and access configured alert channels.</td>
+            </tr>
+            <tr>
+              <td><code>Send Messages</code></td>
+              <td>Required to post automated UOD updates, weather alerts, and scheduled posts.</td>
+            </tr>
+            <tr>
+              <td><code>Embed Links</code></td>
+              <td>Required for formatted UOD, weather, bus, and calendar embeds.</td>
+            </tr>
+            <tr>
+              <td><code>Attach Files</code></td>
+              <td>Required to attach animated radar GIFs on weather posts and route map PNGs on bus lookups.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>Pre-setup behavior:</strong> Until <code>/setup</code> is finished, server-configuration commands reply with a reminder to run <code>/setup</code> first. Personal and read-only commands (<code>/subscriptions</code>, <code>/help</code>, <code>/uod show</code>, <code>/uod announce</code>, <code>/uod subscribe</code>, <code>/weather show</code>, <code>/weather subscribe</code>, <code>/bus</code>, <code>/calendar</code>, and utility commands) remain usable immediately.
+      </div>
+    </section>
+
+    <section id="wizard" class="doc-section">
+      <h2>2. Guided <code>/setup</code> Wizard</h2>
+      <p>A member with Discord's <strong>Manage Server</strong> permission (or an existing Bot Admin) runs <code>/setup</code> in any channel. The wizard steps through five panels:</p>
+      <ol class="doc-steps">
+        <li>
+          <strong>Bot Admins</strong> — Optional list of server members authorized to run CadetHelper admin commands without holding Discord's <code>Manage Server</code> permission. <em>Only users with <code>Manage Server</code> may modify this list.</em>
+        </li>
+        <li>
+          <strong>Channel (Required)</strong> — Selects the default text channel used for automatic broadcasts. You must pick a default channel before advancing.
+        </li>
+        <li>
+          <strong>UOD</strong> — Optionally sets a dedicated UOD channel override and toggles automatic UOD change alerts (enabled by default).
+        </li>
+        <li>
+          <strong>Weather</strong> — Optionally sets a dedicated weather channel override and toggles automatic campus rain/thunder alerts (disabled by default; opt-in).
+        </li>
+        <li>
+          <strong>Sleeptime</strong> — Optionally defines Central Time quiet-hour windows when automatic posts are suppressed.
+        </li>
+      </ol>
+      <p>Click <strong>Finish</strong> on the final step to mark <code>setup_completed</code> and activate server commands and scheduled automation.</p>
+    </section>
+
+    <section id="channels" class="doc-section">
+      <h2>3. Channel Resolution</h2>
+      <p>Each server has one required default channel and two optional overrides:</p>
+      <div class="code-block"><pre><code>effective_uod_channel     = uod_channel_id     ?? default_channel_id
+effective_weather_channel = weather_channel_id ?? default_channel_id</code></pre></div>
+      <p>You can update channels after initial setup at any time using <code>/setup</code>, <code>/uod channel</code>, or <code>/weather channel</code>.</p>
+    </section>
+
+    <section id="schedules" class="doc-section">
+      <h2>4. Daily Filters vs. Auto Schedules</h2>
+      <p>All schedule evaluation uses <strong>Central Time (<code>America/Chicago</code>)</strong>. CadetHelper separates event-driven alerts from fixed-time posts:</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Mechanism</th>
+              <th>Commands</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Event-driven weekday filter</td>
+              <td><code>/uod daily</code><br><code>/weather daily</code></td>
+              <td>Defaults to Mon–Fri. Controls which weekdays allow automatic <em>change/onset</em> alerts when UOD changes or a campus weather threat starts.</td>
+            </tr>
+            <tr>
+              <td>Fixed-time auto schedule</td>
+              <td><code>/uod auto</code><br><code>/weather auto</code></td>
+              <td>Posts the current UOD or campus weather outlook at exact weekday + HH:MM Central Time slots. Ignores <code>daily</code> weekday filters; <code>/weather auto</code> also runs even if onset threat alerts are turned off.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sleeptime" class="doc-section">
+      <h2>5. Sleeptime Quiet Hours</h2>
+      <p>Configure quiet windows via <code>/sleeptime</code> (or the final step of <code>/setup</code>):</p>
+      <ul class="tech-list">
+        <li>Windows evaluate as <code>[start, end)</code> in <code>America/Chicago</code>.</li>
+        <li>Overnight ranges (for example, <code>22:00</code> to <code>06:00</code>) are supported automatically when start is greater than or equal to end.</li>
+        <li>When active, sleeptime skips all automated server broadcasts: UOD change alerts, scheduled <code>/uod auto</code> posts, weather threat alerts, and scheduled <code>/weather auto</code> posts.</li>
+        <li>Manual commands (<code>/uod show</code>, <code>/uod announce</code>, <code>/weather show</code>, <code>/uod_forced</code>, <code>/weather_alert</code>) and personal DM subscriptions are never blocked by server sleeptime.</li>
+      </ul>
+    </section>
+
+    <section id="personal" class="doc-section">
+      <h2>6. Personal DM Subscriptions</h2>
+      <p>Individual cadets can configure personal alerts independently of any server's channel or sleeptime settings:</p>
+      <ul class="tech-list">
+        <li>Run <code>/subscriptions</code> in any server channel or in a direct message with CadetHelper.</li>
+        <li><strong>UOD DMs:</strong> Notifies you only when the uniform differs from the operational day's first UOD (07:00 CT baseline).</li>
+        <li><strong>Weather DMs:</strong> Notifies you once per confirmed campus rain/thunder episode and updates expected arrival timing in place if conditions shift.</li>
+        <li><strong>Bus DMs:</strong> Delivers the next 3 live Aggie Spirit ETAs for up to 10 saved route/stop/weekday/time schedules.</li>
+      </ul>
+    </section>
+  </article>
+</div>
+{% endblock %}

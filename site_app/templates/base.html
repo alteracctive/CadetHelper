@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}CadetHelper{% endblock %}</title>
+  <meta name="description" content="{% block description %}CadetHelper Discord bot for Texas A&amp;M Corps of Cadets: Uniform of the Day alerts, campus weather &amp; heat-index flags, Aggie Spirit bus tracking, and Corps calendar.{% endblock %}">
+  {% if bot_avatar_url %}
+  <link rel="icon" href="{{ bot_avatar_url }}">
+  {% endif %}
+  <script>
+    (() => {
+      try {
+        const stored = localStorage.getItem("cadethelper-theme");
+        const dark = stored === "dark" || (!stored && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      } catch {
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  <script src="{{ url_for('static', filename='site.js') }}" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="{{ url_for('home') }}">
+        {% if bot_avatar_url %}
+        <img class="brand-avatar" src="{{ bot_avatar_url }}" alt="CadetHelper" width="28" height="28" onerror="this.remove()">
+        {% endif %}
+        <span class="brand-name">CadetHelper</span>
+        <span class="brand-sub">TAMU Corps Discord Bot</span>
+      </a>
+      <nav class="topnav" aria-label="Site navigation">
+        <a href="{{ url_for('home') }}" class="{{ 'is-active' if active_path == '/' else '' }}">Overview</a>
+        <a href="{{ url_for('commands_doc') }}" class="{{ 'is-active' if active_path == '/commands' else '' }}">Commands</a>
+        <a href="{{ url_for('setup_doc') }}" class="{{ 'is-active' if active_path == '/setup' else '' }}">Setup</a>
+        <a href="{{ url_for('invite_page') }}" class="{{ 'is-active' if active_path == '/add' else '' }}">Invite</a>
+      </nav>
+      <div class="topbar-actions">
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Toggle color theme" aria-pressed="false">
+          <span class="theme-toggle-label">Theme</span>
+        </button>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('invite_redirect') }}" target="_blank" rel="noopener noreferrer">Add to Discord</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-main">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="mono-meta">CadetHelper · Multi-server Discord Bot · TZ: America/Chicago</span>
+      <nav class="footer-links" aria-label="Footer navigation">
+        <a href="{{ url_for('commands_doc') }}">Commands</a>
+        <a href="{{ url_for('setup_doc') }}">Setup</a>
+        <a href="{{ url_for('invite_page') }}">Invite Info</a>
+        <a href="{{ url_for('invite_redirect') }}" target="_blank" rel="noopener noreferrer">/invite</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

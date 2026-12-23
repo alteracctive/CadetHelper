@@ -41,7 +41,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `admin_app/` | Flask UI tabs: Dashboard / Guild / Subscriber / Data / Actions / Logs |
 | `site_web.py` | Entry point for the public landing page & `/invite` redirect (separate process/container) |
 | `site_port.py` | Listen port (`SITE_PORT`, `8011`) and `DISCORD_INVITE_URL` for the public site |
-| `site_app/` | Public Flask landing page (`/`), `/invite` 302 redirect, and `/healthz` |
+| `site_app/` | Public Flask site: `/` overview, `/commands` & `/setup` docs, `/add` invite info, `/invite` 302 redirect, and `/healthz` |
 | `data/global.json` | Shared runtime state: `last_known_uod`, `last_weather_threat`, `first_uod_of_day`, `last_uod_poll_at` / `last_weather_poll_at` (gitignored). `last_weather_threat` may include `confirm_pending` / `confirm_first_seen_at` while waiting for a second HRRR check |
 | `data/calendar.json` | Cached Corps calendar months (gitignored). Created on first `/calendar` use |
 | `data/calendar_keywords.json` | System title→emoji keyword rules for calendar list/day buttons (gitignored). Seeded with defaults on first access; edited via Actions → Calendar |

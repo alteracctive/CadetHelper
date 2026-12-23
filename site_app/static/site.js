@@ -1,15 +1,38 @@
 (() => {
-  const shortEl = document.getElementById("short-invite-url");
-  const fullLinks = document.querySelectorAll(".js-full-invite-link");
-  const inlineShortlinks = document.querySelectorAll(".inline-shortlink");
-  const inviteFullUrl = `${window.location.origin}/invite`;
+  const root = document.documentElement;
+  const toggleBtn = document.getElementById("theme-toggle");
+  const toggleLabel = toggleBtn ? toggleBtn.querySelector(".theme-toggle-label") : null;
 
-  if (shortEl) {
-    shortEl.textContent = inviteFullUrl;
+  function syncThemeButton() {
+    const isDark = root.dataset.theme === "dark";
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+    }
+    if (toggleLabel) {
+      toggleLabel.textContent = isDark ? "Light" : "Dark";
+    }
   }
-  fullLinks.forEach((el) => {
-    el.textContent = inviteFullUrl;
-  });
+
+  syncThemeButton();
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => {
+      const next = root.dataset.theme === "dark" ? "light" : "dark";
+      root.dataset.theme = next;
+      try {
+        localStorage.setItem("cadethelper-theme", next);
+      } catch {
+        // Ignore storage errors in restricted browsing modes.
+      }
+      syncThemeButton();
+    });
+  }
+
+  const shortEl = document.getElementById("short-invite-url");
+  const inlineShortlinks = document.querySelectorAll(".inline-shortlink");
+  if (shortEl) {
+    shortEl.textContent = `${window.location.origin}/invite`;
+  }
   inlineShortlinks.forEach((el) => {
     el.textContent = `${window.location.host}/invite`;
   });
@@ -40,7 +63,7 @@
         document.body.removeChild(temp);
       }
       if (copyStatus) {
-        copyStatus.textContent = copied ? "Copied!" : "Copy failed";
+        copyStatus.textContent = copied ? "Copied to clipboard" : "Copy failed";
         window.setTimeout(() => {
           copyStatus.textContent = "";
         }, 2200);
@@ -48,27 +71,37 @@
     });
   }
 
-  const tabs = Array.from(document.querySelectorAll(".cmd-tab"));
-  const panels = Array.from(document.querySelectorAll(".cmd-panel"));
+  const tocLinks = Array.from(document.querySelectorAll(".docs-toc a[href^='#']"));
+  if (tocLinks.length > 0 && "IntersectionObserver" in window) {
+    const sections = tocLinks
+      .map((link) => {
+        const id = link.getAttribute("href").slice(1);
+        return document.getElementById(id);
+      })
+      .filter(Boolean);
 
-  function activateTab(tabName) {
-    tabs.forEach((tab) => {
-      const active = tab.dataset.tab === tabName;
-      tab.classList.toggle("is-active", active);
-      tab.setAttribute("aria-selected", active ? "true" : "false");
-    });
-    panels.forEach((panel) => {
-      const active = panel.dataset.panel === tabName;
-      panel.classList.toggle("is-active", active);
-      panel.hidden = !active;
-    });
-  }
+      const setCurrent = (id) => {
+        tocLinks.forEach((link) => {
+          link.classList.toggle("is-current", link.getAttribute("href") === `#${id}`);
+        });
+      };
 
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      if (tab.dataset.tab) {
-        activateTab(tab.dataset.tab);
+      if (sections[0]) {
+        setCurrent(sections[0].id);
       }
-    });
-  });
-})();
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          const visible = entries
+            .filter((entry) => entry.isIntersecting)
+            .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+          if (visible[0]) {
+            setCurrent(visible[0].target.id);
+          }
+        },
+        { rootMargin: "-80px 0px -65% 0px", threshold: 0.05 }
+      );
+
+      sections.forEach((sec) => observer.observe(sec));
+    }
+  }) ();

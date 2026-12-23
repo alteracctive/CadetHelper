@@ -1,0 +1,318 @@
+{% extends "base.html" %}
+{% block title %}Commands — CadetHelper Documentation{% endblock %}
+{% block description %}Complete slash command reference for CadetHelper: UOD, weather, bus, calendar, personal subscriptions, and server administration.{% endblock %}
+
+{% block content %}
+<div class="container docs-layout">
+  <aside class="docs-sidebar" aria-label="Commands table of contents">
+    <div class="docs-sidebar-title">Commands</div>
+    <nav class="docs-toc">
+      <a href="#permissions">Access &amp; Context</a>
+      <a href="#uod">UOD Commands</a>
+      <a href="#weather">Weather Commands</a>
+      <a href="#bus">Bus Commands</a>
+      <a href="#calendar">Calendar Commands</a>
+      <a href="#subscriptions">Personal Subscriptions</a>
+      <a href="#admin">Server Administration</a>
+      <a href="#utility">Utility &amp; Diagnostics</a>
+    </nav>
+  </aside>
+
+  <article class="docs-content">
+    <div class="kicker">DOCUMENTATION // COMMAND REFERENCE</div>
+    <h1>Slash Commands</h1>
+    <p class="docs-lead">
+      All CadetHelper interactions use Discord slash commands. Server automation commands require initial setup via <code>/setup</code>, while personal and read-only commands work immediately.
+    </p>
+
+    <section id="permissions" class="doc-section">
+      <h2>Access &amp; Context</h2>
+      <div class="callout">
+        <strong>Permission levels:</strong>
+        <ul>
+          <li><span class="perm-badge perm-any">Anyone</span> Usable by any member in a configured server.</li>
+          <li><span class="perm-badge perm-dm">Servers &amp; DMs</span> Usable both in servers and in direct messages with the bot.</li>
+          <li><span class="perm-badge perm-admin">Manage Server / Bot Admin</span> Requires Discord <code>Manage Server</code> permission or membership in the server's delegated Bot Admins list.</li>
+          <li><span class="perm-badge perm-owner">Manage Server only</span> Restricted strictly to Discord <code>Manage Server</code> (editing Bot Admins inside <code>/setup</code>).</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="uod" class="doc-section">
+      <h2>UOD Commands</h2>
+      <p>Commands for viewing, announcing, scheduling, and subscribing to Uniform of the Day updates.</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Access</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/uod show</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Displays the currently stored UOD embed as an ephemeral message visible only to the caller.</td>
+            </tr>
+            <tr>
+              <td><code>/uod announce</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Posts the currently stored UOD embed publicly into the channel where the command was invoked.</td>
+            </tr>
+            <tr>
+              <td><code>/uod subscribe enabled:</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Global DM opt-in (<code>true</code>/<code>false</code>). Sends a DM when the UOD changes from the operational day's first UOD (starting 07:00 CT). Probes DM reachability when enabling.</td>
+            </tr>
+            <tr>
+              <td><code>/uod channel channel:</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Sets the server's default alert channel if none is configured yet, or sets a dedicated UOD channel override.</td>
+            </tr>
+            <tr>
+              <td><code>/uod enable enabled:</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Enables or disables automatic UOD change broadcasts for the server. Requires a resolvable UOD or default channel.</td>
+            </tr>
+            <tr>
+              <td><code>/uod daily</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Opens an interactive weekday toggle panel (default Mon–Fri) controlling which days allow automatic UOD change alerts. Does not affect <code>/uod auto</code> or personal DMs.</td>
+            </tr>
+            <tr>
+              <td><code>/uod auto</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Adds or removes recurring Central Time (<code>America/Chicago</code>) auto-post schedules. Fires independently of <code>/uod daily</code>, subject to <code>/sleeptime</code>.</td>
+            </tr>
+            <tr>
+              <td><code>/uod_forced [channel:]</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Performs an immediate UOD refresh and updates stored state. If the uniform changed, broadcasts to eligible guilds and DM subscribers. Optional <code>channel</code> overrides this server's target channel.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="weather" class="doc-section">
+      <h2>Weather Commands</h2>
+      <p>Campus rain/thunder alerts, animated radar loops, heat-index safety flags, and scheduled weather outlooks.</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Access</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/weather show</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Ephemeral campus outlook showing precipitation chance, temperature range, current Corps heat-index flag + work/rest rules, and a 3-hour animated radar loop.</td>
+            </tr>
+            <tr>
+              <td><code>/weather subscribe enabled:</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Global DM opt-in (<code>true</code>/<code>false</code>) for campus rain/thunder onset alerts. Probes DM reachability when enabling.</td>
+            </tr>
+            <tr>
+              <td><code>/weather enable enabled:</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Enables or disables automatic campus weather threat broadcasts for the server. Requires a resolvable weather or default channel.</td>
+            </tr>
+            <tr>
+              <td><code>/weather channel channel:</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Sets a dedicated channel override for weather alerts (otherwise falls back to the default channel).</td>
+            </tr>
+            <tr>
+              <td><code>/weather daily</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Interactive weekday toggle panel (default Mon–Fri) gating automatic weather threat alerts. Does not affect <code>/weather auto</code> or personal DMs.</td>
+            </tr>
+            <tr>
+              <td><code>/weather auto</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Adds or removes recurring Central Time scheduled weather outlook posts. Fires independently of <code>/weather daily</code> and <code>/weather enable</code>, subject to <code>/sleeptime</code>.</td>
+            </tr>
+            <tr>
+              <td><code>/weather_alert [channel:]</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Posts a formatted campus weather alert embed and radar GIF to this server only (does not require an active threat and does not fan out to other servers or DM subscribers).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="bus" class="doc-section">
+      <h2>Bus Commands</h2>
+      <p>Aggie Spirit live arrival estimates, route maps with active vehicle markers, and personal DM schedules.</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Access</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/bus eta</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Interactive route and stop picker displaying the next 3 live departure ETAs plus a route map with current bus positions and a Refresh action.</td>
+            </tr>
+            <tr>
+              <td><code>/bus map</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Interactive route selector displaying live bus markers along the selected route direction.</td>
+            </tr>
+            <tr>
+              <td><code>/bus subscribe</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Guided wizard (route → direction &amp; stop → weekdays &amp; Central Time) to receive automatic next-3 ETA DMs. Limited to 10 active schedules per user.</td>
+            </tr>
+            <tr>
+              <td><code>/bus unsubscribe</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Lists your saved bus DM schedules and lets you remove them individually.</td>
+            </tr>
+            <tr>
+              <td><code>/bus_forced</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Clears cached route-map images and refreshes the route list so maps redraw on the next lookup.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="calendar" class="doc-section">
+      <h2>Calendar Commands</h2>
+      <p>Interactive Corps events calendar with optional keyword filtering and per-server event management.</p>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Access</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/calendar [keywords:]</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Opens an ephemeral monthly calendar with event-day buttons and day-detail views (Jan 2025 – Dec 2028). Optional comma-separated <code>keywords</code> filter stays active while paging months.</td>
+            </tr>
+            <tr>
+              <td><code>/calendar_admin</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Server-scoped panel to add custom events, edit titles/emojis, or hide shared Corps events for this server only.</td>
+            </tr>
+            <tr>
+              <td><code>/calendar_forced</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Marks cached calendar months stale so the next <code>/calendar</code> request refreshes event data.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="subscriptions" class="doc-section">
+      <h2>Personal Subscriptions</h2>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Access</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/subscriptions</code></td>
+              <td><span class="perm-badge perm-dm">Servers &amp; DMs</span></td>
+              <td>Unified ephemeral control panel to toggle UOD DMs, toggle weather alert DMs, and add or remove Aggie Spirit bus ETA DM schedules. Preferences are global per Discord user across all servers.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="doc-note">
+        Note: If Discord blocks a direct message to a subscribed user (closed DMs), that user is automatically unsubscribed from the failing alert type to prevent repeated delivery failures.
+      </p>
+    </section>
+
+    <section id="admin" class="doc-section">
+      <h2>Server Administration</h2>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Access</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/setup</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Step-by-step configuration wizard: Bot Admins (<code>Manage Server</code> only to edit), Default Channel, UOD override/toggle, Weather override/toggle, and Sleeptime. Selecting <strong>Finish</strong> marks server setup complete.</td>
+            </tr>
+            <tr>
+              <td><code>/sleeptime</code></td>
+              <td><span class="perm-badge perm-admin">Admin</span></td>
+              <td>Adds or removes Central Time quiet-hour windows (optional weekdays; overnight windows allowed). Skips all automatic server broadcasts during active windows without blocking user-invoked commands or personal DMs.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="utility" class="doc-section">
+      <h2>Utility &amp; Diagnostics</h2>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Command</th>
+              <th>Access</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>/help</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Opens an interactive tabbed command overview inside Discord.</td>
+            </tr>
+            <tr>
+              <td><code>/link</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Displays quick links to Corps web resources and apps.</td>
+            </tr>
+            <tr>
+              <td><code>/ping</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Reports WebSocket heartbeat latency and interaction round-trip time.</td>
+            </tr>
+            <tr>
+              <td><code>/uptime</code></td>
+              <td><span class="perm-badge perm-any">Anyone</span></td>
+              <td>Displays how long the current bot process has been running and its start timestamp in Central Time.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </article>
+</div>
+{% endblock %}

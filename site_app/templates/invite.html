@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Invite — CadetHelper{% endblock %}
+{% block description %}Invite CadetHelper to a Discord server, copy the /invite short link, and inspect OAuth2 permission parameters.{% endblock %}
+
+{% block content %}
+<div class="container docs-layout">
+  <aside class="docs-sidebar" aria-label="Invite navigation">
+    <div class="docs-sidebar-title">Invite</div>
+    <nav class="docs-toc">
+      <a href="#oauth">Add to Server</a>
+      <a href="#shortlink">Short Link (/invite)</a>
+      <a href="#permissions">Permissions &amp; Scope</a>
+      <a href="#next">Next Steps</a>
+    </nav>
+  </aside>
+
+  <article class="docs-content">
+    <div class="kicker">DEPLOYMENT // DISCORD OAUTH2</div>
+    <h1>Invite CadetHelper</h1>
+    <p class="docs-lead">
+      Add CadetHelper to any Discord server where you hold the <strong>Manage Server</strong> permission. No external account linking or sign-in is required.
+    </p>
+
+    <section id="oauth" class="doc-section">
+      <h2>Add to Server</h2>
+      <div class="invite-panel">
+        <div>
+          <p class="invite-panel-desc">Opens Discord's official OAuth2 authorization prompt with the bot scope and required channel permissions preselected.</p>
+          <div class="intro-actions">
+            <a class="btn btn-primary" href="{{ invite_url }}" target="_blank" rel="noopener noreferrer">Authorize CadetHelper in Discord</a>
+            <a class="btn btn-secondary" href="{{ url_for('setup_doc') }}">Read Setup Guide</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="shortlink" class="doc-section">
+      <h2>Shortened Invite Link</h2>
+      <p>The <code>/invite</code> route on this host responds with an HTTP <code>302</code> redirect directly to the Discord authorization URL:</p>
+      <div class="shortlink-box">
+        <code id="short-invite-url">/invite</code>
+        <button type="button" class="btn btn-secondary btn-sm" id="copy-invite-btn" data-path="/invite">Copy</button>
+        <span class="copy-status" id="copy-invite-status" role="status" aria-live="polite"></span>
+      </div>
+      <div class="code-block">
+        <pre><code>{{ invite_url }}</code></pre>
+      </div>
+    </section>
+
+    <section id="permissions" class="doc-section">
+      <h2>OAuth2 Parameters &amp; Permissions</h2>
+      <div class="table-wrap">
+        <table class="doc-table">
+          <thead>
+            <tr>
+              <th>Parameter</th>
+              <th>Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>client_id</code></td>
+              <td><code>{{ client_id }}</code></td>
+            </tr>
+            <tr>
+              <td><code>scope</code></td>
+              <td><code>bot</code></td>
+            </tr>
+            <tr>
+              <td><code>integration_type</code></td>
+              <td><code>0</code> (Guild Install)</td>
+            </tr>
+            <tr>
+              <td><code>permissions</code></td>
+              <td><code>{{ permissions_int }}</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Permissions included in bitmask <code>{{ permissions_int }}</code>:</p>
+      <ul class="tech-list">
+        <li><code>View Channels</code>, <code>Send Messages</code>, <code>Send Messages in Threads</code></li>
+        <li><code>Embed Links</code>, <code>Attach Files</code></li>
+        <li><code>Use Application Commands</code></li>
+        <li><code>Add Reactions</code>, <code>Use External Emojis</code>, <code>Use External Stickers</code></li>
+        <li><code>Mention Everyone</code>, <code>Bypass Slowmode</code></li>
+      </ul>
+    </section>
+
+    <section id="next" class="doc-section">
+      <h2>Next Steps After Inviting</h2>
+      <p>Once the bot joins your server, run <code>/setup</code> in any channel to designate Bot Admins, select your default alert channel, and enable UOD or weather notifications. See the <a href="{{ url_for('setup_doc') }}">Setup Guide</a> for full details.</p>
+    </section>
+  </article>
+</div>
+{% endblock %}
