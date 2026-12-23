@@ -46,11 +46,10 @@ _TOKEN_RE = re.compile(
     r'RouteMap\.init\(\s*routeMapOptions\s*,\s*\w+\s*,\s*"([^"]+)"'
 )
 _COOKIE_NAME = ".MyRide.RequestVerificationToken"
-# Ride Systems omits the InCommon intermediate; OpenSSL cannot complete the chain
-# without it (Windows often can because the OS store already has the intermediate).
-_INCOMMON_INTERMEDIATE = (
-    Path(__file__).resolve().parent / "certs" / "InCommonRSAOVSSLCA3.pem"
-)
+# Ride Systems omits the intermediate certificate; OpenSSL cannot complete the chain
+# without it (Windows/browsers often can via AIA fetch). Bundle the issuing CA /
+# root certs in `certs/*.pem` so both current SSL.com and legacy InCommon chains verify.
+_CERTS_DIR = Path(__file__).resolve().parent / "certs"
 _SSL_CONTEXT: ssl.SSLContext | None = None
 
 
@@ -165,12 +164,13 @@ class AggieSpiritClient:
 
 
 def _ssl_context() -> ssl.SSLContext:
-    """Default trust store plus the InCommon intermediate TAMU does not send."""
+    """Default trust store plus bundled CA/intermediate certs TAMU does not send."""
     global _SSL_CONTEXT
     if _SSL_CONTEXT is None:
         ctx = ssl.create_default_context()
-        if _INCOMMON_INTERMEDIATE.is_file():
-            ctx.load_verify_locations(cafile=str(_INCOMMON_INTERMEDIATE))
+        if _CERTS_DIR.is_dir():
+            for cert_path in sorted(_CERTS_DIR.glob("*.pem")):
+                ctx.load_verify_locations(cafile=str(cert_path))
         _SSL_CONTEXT = ctx
     return _SSL_CONTEXT
 

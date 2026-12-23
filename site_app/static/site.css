@@ -1,21 +1,6 @@
 :root {
-  --maroon: #500000;
-  --maroon-dark: #380000;
-  --maroon-soft: rgba(80, 0, 0, 0.08);
-  --bg: #f8f5f2;
   --bg: #faf8f6;
   --surface: #ffffff;
-  --surface-alt: #f2ece6;
-  --border: #dfd6ce;
-  --text: #1c1614;
-  --muted: #5f534c;
-  --discord-bg: #232428;
-  --discord-card: #2b2d31;
-  --discord-text: #f2f3f5;
-  --discord-muted: #b5bac1;
-  --mono: "Cascadia Mono", "Consolas", "Courier New", monospace;
-  --sans: "Segoe UI", "Candara", "Trebuchet MS", system-ui, -apple-system, sans-serif;
-  --radius: 10px;
   --surface-alt: #f3efeb;
   --border: #ddd5cd;
   --text: #181412;
@@ -86,15 +71,10 @@ body {
   font-size: 15px;
   line-height: 1.6;
   color: var(--text);
-  background:
-    radial-gradient(ellipse 80% 45% at 15% 0%, rgba(80, 0, 0, 0.08), transparent 60%),
-    var(--bg);
-  line-height: 1.55;
   background: var(--bg);
 }
 
 a {
-  color: var(--maroon);
   color: var(--accent-text);
 }
 
@@ -104,14 +84,10 @@ a:hover {
 
 code {
   font-family: var(--mono);
-  font-size: 0.88em;
-  background: rgba(80, 0, 0, 0.07);
-  color: var(--maroon-dark);
   font-size: 0.87em;
   background: var(--code-bg);
   color: var(--code-text);
   padding: 0.12rem 0.35rem;
-  border-radius: 5px;
   border-radius: 4px;
   border: 1px solid var(--border);
 }
@@ -128,1035 +104,617 @@ code {
 }
 
 /* Header */
-.site-header {
-  .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    background: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(8px);
-    z-index: 30;
-    background: var(--surface);
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 58px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  text-decoration: none;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.brand-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.brand-name {
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+
+.brand-sub {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+  border-left: 1px solid var(--border);
+  padding-left: 0.6rem;
+}
+
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.topnav a {
+  text-decoration: none;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 500;
+  padding: 0.38rem 0.65rem;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+}
+
+.topnav a:hover {
+  color: var(--text);
+  background: var(--surface-alt);
+}
+
+.topnav a.is-active {
+  color: var(--text);
+  background: var(--surface-alt);
+  border-color: var(--border);
+  font-weight: 600;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.theme-toggle {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  padding: 0.36rem 0.65rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  border-color: var(--accent-text);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  padding: 0.52rem 0.95rem;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-sm {
+  padding: 0.36rem 0.75rem;
+  font-size: 0.84rem;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+
+.btn-secondary {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.btn-secondary:hover {
+  border-color: var(--accent-text);
+  background: var(--surface-alt);
+}
+
+.kicker {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  margin-bottom: 0.55rem;
+  display: block;
+}
+
+/* Home Page */
+.intro-section {
+  padding: 3rem 0 2rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.intro-block {
+  max-width: 760px;
+}
+
+.intro-block h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(1.75rem, 3.2vw, 2.45rem);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+
+.intro-lead {
+  margin: 0 0 1.4rem;
+  color: var(--muted);
+  font-size: 1.02rem;
+}
+
+.intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.spec-strip {
+  margin-top: 2rem;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.spec-cell {
+  padding: 0.85rem 1rem;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.spec-cell:last-child {
+  border-right: 0;
+}
+
+.spec-label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.spec-value {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.mono-link {
+  font-family: var(--mono);
+}
+
+.features-section {
+  padding: 2.5rem 0 3.25rem;
+}
+
+.section-heading {
+  margin-bottom: 1.35rem;
+}
+
+.section-heading h2 {
+  margin: 0;
+  font-size: 1.4rem;
+  letter-spacing: -0.01em;
+}
+
+.module-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1rem;
+}
+
+.module-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem 1.3rem;
+}
+
+.module-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.5rem;
+}
+
+.module-id {
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.16rem 0.42rem;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--border);
+}
+
+.module-card h3 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+
+.module-card p {
+  margin: 0 0 0.85rem;
+  color: var(--muted);
+  font-size: 0.93rem;
+}
+
+.tech-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.91rem;
+}
+
+/* Documentation Layout (Commands / Setup / Invite) */
+.docs-layout {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 2.25rem;
+  padding-top: 2rem;
+  padding-bottom: 3.5rem;
+  align-items: start;
+}
+
+.docs-sidebar {
+  position: sticky;
+  top: 78px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem;
+}
+
+.docs-sidebar-title {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.docs-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.docs-toc a {
+  text-decoration: none;
+  color: var(--muted);
+  font-size: 0.88rem;
+  padding: 0.3rem 0.45rem;
+  border-radius: 4px;
+  border-left: 2px solid transparent;
+}
+
+.docs-toc a:hover,
+.docs-toc a.is-current {
+  color: var(--text);
+  background: var(--surface-alt);
+  border-left-color: var(--accent-text);
+}
+
+.docs-content {
+  min-width: 0;
+}
+
+.docs-content h1 {
+  margin: 0 0 0.6rem;
+  font-size: 1.9rem;
+  letter-spacing: -0.02em;
+}
+
+.docs-lead {
+  margin: 0 0 1.75rem;
+  color: var(--muted);
+  font-size: 0.99rem;
+}
+
+.doc-section {
+  padding-top: 1.6rem;
+  margin-top: 1.6rem;
+  border-top: 1px solid var(--border);
+}
+
+.doc-section:first-of-type {
+  margin-top: 0;
+}
+
+.doc-section h2 {
+  margin: 0 0 0.65rem;
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+}
+
+.doc-section > p {
+  margin: 0 0 0.9rem;
+  color: var(--muted);
+}
+
+.doc-steps {
+  margin: 0 0 1rem;
+  padding-left: 1.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.callout {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-text);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  font-size: 0.92rem;
+}
+
+.callout ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.doc-note {
+  margin-top: 0.8rem;
+  font-size: 0.89rem;
+  color: var(--muted);
+}
+
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.doc-table th,
+.doc-table td {
+  text-align: left;
+  padding: 0.65rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.doc-table th {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  background: var(--surface-alt);
+}
+
+.doc-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.doc-table td:first-child {
+  white-space: nowrap;
+}
+
+.perm-badge {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  font-weight: 600;
+  padding: 0.14rem 0.45rem;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.perm-any {
+  background: var(--badge-any-bg);
+  color: var(--badge-any-text);
+}
+
+.perm-dm {
+  background: var(--badge-dm-bg);
+  color: var(--badge-dm-text);
+}
+
+.perm-admin {
+  background: var(--badge-admin-bg);
+  color: var(--badge-admin-text);
+}
+
+.perm-owner {
+  background: var(--badge-owner-bg);
+  color: var(--badge-owner-text);
+}
+
+.code-block {
+  background: var(--pre-bg);
+  color: var(--pre-text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin: 0.75rem 0 1rem;
+}
+
+.code-block pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.code-block code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+
+.invite-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.15rem;
+}
+
+.invite-panel-desc {
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+
+.shortlink-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.copy-status {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--ok-text);
+}
+
+/* Footer */
+.site-footer {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  padding: 1rem 0;
+}
+
+.footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.mono-meta {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.footer-links {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+
+.footer-links a {
+  text-decoration: none;
+  color: var(--muted);
+}
+
+.footer-links a:hover {
+  color: var(--accent-text);
+}
+
+@media (max-width: 920px) {
+  .spec-strip,
+  .module-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .spec-cell {
+    border-right: 0;
     border-bottom: 1px solid var(--border);
   }
 
-  .header-inner {
-    .topbar-inner {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 1rem;
-      min-height: 64px;
-      min-height: 58px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.7rem;
-      gap: 0.6rem;
-      text-decoration: none;
-      color: var(--text);
-      white-space: nowrap;
-    }
-
-    .brand-mark {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 38px;
-      height: 38px;
-      border-radius: 9px;
-      background: var(--maroon);
-      color: #fff;
-      font-weight: 800;
-      font-size: 0.95rem;
-      letter-spacing: 0.04em;
-
-      .brand-avatar {
-        width: 28px;
-        height: 28px;
-        border-radius: 50%;
-        object-fit: cover;
-        border: 1px solid var(--border);
-        flex-shrink: 0;
-      }
-
-      .brand-text {
-        display: flex;
-        flex-direction: column;
-        line-height: 1.15;
-
-        .brand-name {
-          font-weight: 700;
-          font-size: 1rem;
-          letter-spacing: -0.01em;
-        }
-
-        .brand-text strong {
-          font-size: 1.02rem;
-
-          .brand-sub {
-            font-family: var(--mono);
-            font-size: 0.72rem;
-            color: var(--muted);
-            border-left: 1px solid var(--border);
-            padding-left: 0.6rem;
-          }
-
-          .brand-text span {
-            font-size: 0.76rem;
-
-            .topnav {
-              display: flex;
-              align-items: center;
-              gap: 0.25rem;
-            }
-
-            .topnav a {
-              text-decoration: none;
-              color: var(--muted);
-              font-size: 0.9rem;
-              font-weight: 500;
-              padding: 0.38rem 0.65rem;
-              border-radius: var(--radius);
-              border: 1px solid transparent;
-            }
-
-            .header-nav {
-              .topnav a:hover {
-                color: var(--text);
-                background: var(--surface-alt);
-              }
-
-              .topnav a.is-active {
-                color: var(--text);
-                background: var(--surface-alt);
-                border-color: var(--border);
-                font-weight: 600;
-              }
-
-              .topbar-actions {
-                display: flex;
-                align-items: center;
-                gap: 1.15rem;
-                flex-wrap: wrap;
-                gap: 0.55rem;
-              }
-
-              .header-nav a:not(.btn) {
-                text-decoration: none;
-
-                .theme-toggle {
-                  font-family: var(--mono);
-                  font-size: 0.78rem;
-                  padding: 0.36rem 0.65rem;
-                  border-radius: var(--radius);
-                  border: 1px solid var(--border);
-                  background: var(--surface-alt);
-                  color: var(--text);
-                  font-weight: 500;
-                  font-size: 0.94rem;
-                  cursor: pointer;
-                }
-
-                .header-nav a:not(.btn):hover {
-                  color: var(--maroon);
-
-                  .theme-toggle:hover {
-                    border-color: var(--accent-text);
-                  }
-
-                  /* Buttons */
-                  .btn {
-                    display: inline-flex;
-                    align-items: center;
-                    justify-content: center;
-                    gap: 0.45rem;
-                    gap: 0.4rem;
-                    font: inherit;
-                    font-size: 0.9rem;
-                    font-weight: 600;
-                    text-decoration: none;
-                    border-radius: 8px;
-                    padding: 0.52rem 0.95rem;
-                    border-radius: var(--radius);
-                    border: 1px solid transparent;
-                    cursor: pointer;
-                    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
-                    white-space: nowrap;
-                  }
-
-                  .btn:active {
-                    transform: translateY(1px);
-                  }
-
-                  .btn-sm {
-                    padding: 0.42rem 0.85rem;
-                    font-size: 0.88rem;
-                    padding: 0.36rem 0.75rem;
-                    font-size: 0.84rem;
-                  }
-
-                  .btn-lg {
-                    padding: 0.75rem 1.25rem;
-                    font-size: 1rem;
-                  }
-
-                  .btn-primary {
-                    background: var(--maroon);
-                    border-color: var(--maroon);
-                    background: var(--accent);
-                    border-color: var(--accent);
-                    color: #fff;
-                  }
-
-                  .btn-primary:hover {
-                    background: var(--maroon-dark);
-                    border-color: var(--maroon-dark);
-                    background: var(--accent-hover);
-                    border-color: var(--accent-hover);
-                    color: #fff;
-                  }
-
-                  .btn-secondary {
-                    background: var(--surface);
-                    border-color: var(--border);
-                    color: var(--maroon);
-                    color: var(--text);
-                  }
-
-                  .btn-secondary:hover {
-                    border-color: var(--maroon);
-                    background: #fdfbfa;
-                    border-color: var(--accent-text);
-                    background: var(--surface-alt);
-                  }
-
-                  .btn-ghost {
-                    background: transparent;
-                    border-color: var(--border);
-                    color: var(--text);
-
-                    .kicker {
-                      font-family: var(--mono);
-                      font-size: 0.75rem;
-                      letter-spacing: 0.06em;
-                      text-transform: uppercase;
-                      color: var(--accent-text);
-                      margin-bottom: 0.55rem;
-                      display: block;
-                    }
-
-                    .btn-ghost:hover {
-                      border-color: var(--maroon);
-                      color: var(--maroon);
-                      background: rgba(255, 255, 255, 0.7);
-
-                      /* Home Page */
-                      .intro-section {
-                        padding: 3rem 0 2rem;
-                        border-bottom: 1px solid var(--border);
-                        background: var(--surface);
-                      }
-
-                      .btn-white {
-                        background: #fff;
-                        border-color: #fff;
-                        color: var(--maroon);
-
-                        .intro-block {
-                          max-width: 760px;
-                        }
-
-                        .btn-white:hover {
-                          background: #f3ece7;
-                          border-color: #f3ece7;
-                          color: var(--maroon-dark);
-                        }
-
-                        /* Hero */
-                        .hero {
-                          padding: 3.5rem 0 2.75rem;
-                        }
-
-                        .hero-grid {
-                          display: grid;
-                          grid-template-columns: 1.12fr 0.88fr;
-                          gap: 2.25rem;
-                          align-items: center;
-                        }
-
-                        .eyebrow {
-                          display: inline-block;
-                          padding: 0.25rem 0.65rem;
-                          border-radius: 999px;
-                          background: var(--maroon-soft);
-                          color: var(--maroon);
-                          font-size: 0.8rem;
-                          font-weight: 700;
-                          letter-spacing: 0.03em;
-                          text-transform: uppercase;
-                          margin-bottom: 0.9rem;
-                        }
-
-                        .hero h1 {
-                          margin: 0 0 0.9rem;
-                          font-size: clamp(2rem, 4vw, 2.95rem);
-                          line-height: 1.12;
-
-                          .intro-block h1 {
-                            margin: 0 0 0.75rem;
-                            font-size: clamp(1.75rem, 3.2vw, 2.45rem);
-                            line-height: 1.18;
-                            letter-spacing: -0.02em;
-                          }
-
-                          .lead {
-                            margin: 0 0 1.45rem;
-
-                            .intro-lead {
-                              margin: 0 0 1.4rem;
-                              color: var(--muted);
-                              font-size: 1.06rem;
-                              max-width: 58ch;
-                              font-size: 1.02rem;
-                            }
-
-                            .hero-actions {
-                              .intro-actions {
-                                display: flex;
-                                flex-wrap: wrap;
-                                gap: 0.75rem;
-                                margin-bottom: 1.15rem;
-                                gap: 0.65rem;
-                              }
-
-                              .shortlink-bar {
-                                display: flex;
-                                flex-wrap: wrap;
-                                align-items: center;
-                                gap: 0.55rem;
-                                padding: 0.65rem 0.8rem;
-                                background: var(--surface);
-
-                                .spec-strip {
-                                  margin-top: 2rem;
-                                  display: grid;
-                                  grid-template-columns: repeat(4, 1fr);
-                                  border: 1px solid var(--border);
-                                  border-radius: var(--radius);
-                                  max-width: 100%;
-                                  background: var(--bg);
-                                  overflow: hidden;
-                                }
-
-                                .shortlink-label {
-                                  font-size: 0.8rem;
-                                  font-weight: 600;
-                                  color: var(--muted);
-                                  text-transform: uppercase;
-                                  letter-spacing: 0.03em;
-
-                                  .spec-cell {
-                                    padding: 0.85rem 1rem;
-                                    border-right: 1px solid var(--border);
-                                    display: flex;
-                                    flex-direction: column;
-                                    gap: 0.2rem;
-                                  }
-
-                                  .shortlink-url {
-                                    font-size: 0.88rem;
-                                    word-break: break-all;
-
-                                    .spec-cell:last-child {
-                                      border-right: 0;
-                                    }
-
-                                    .copy-status {
-                                      font-size: 0.84rem;
-                                      color: #1f6b3a;
-                                      font-weight: 600;
-
-                                      .spec-label {
-                                        font-family: var(--mono);
-                                        font-size: 0.72rem;
-                                        text-transform: uppercase;
-                                        letter-spacing: 0.05em;
-                                        color: var(--muted);
-                                      }
-
-                                      /* Discord Preview Card */
-                                      .discord-card {
-                                        background: var(--discord-bg);
-                                        color: var(--discord-text);
-                                        border-radius: 14px;
-                                        padding: 1.1rem;
-                                        box-shadow: 0 18px 40px rgba(28, 22, 20, 0.16);
-                                        border: 1px solid rgba(255, 255, 255, 0.07);
-
-                                        .spec-value {
-                                          font-size: 0.9rem;
-                                          font-weight: 600;
-                                        }
-
-                                        .discord-card-header {
-                                          display: flex;
-                                          align-items: center;
-                                          gap: 0.7rem;
-                                          margin-bottom: 0.9rem;
-
-                                          .mono-link {
-                                            font-family: var(--mono);
-                                          }
-
-                                          .bot-avatar {
-                                            width: 36px;
-                                            height: 36px;
-                                            border-radius: 50%;
-                                            background: var(--maroon);
-                                            color: #fff;
-                                            display: inline-flex;
-                                            align-items: center;
-                                            justify-content: center;
-                                            font-weight: 800;
-                                            font-size: 0.82rem;
-                                            flex-shrink: 0;
-
-                                            .features-section {
-                                              padding: 2.5rem 0 3.25rem;
-                                            }
-
-                                            .bot-name {
-                                              font-weight: 700;
-                                              font-size: 0.95rem;
-
-                                              .section-heading {
-                                                margin-bottom: 1.35rem;
-                                              }
-
-                                              .bot-tag {
-                                                display: inline-block;
-                                                margin-left: 0.25rem;
-                                                padding: 0.06rem 0.34rem;
-                                                border-radius: 4px;
-                                                background: #5865f2;
-                                                color: #fff;
-                                                font-size: 0.66rem;
-                                                font-weight: 700;
-                                                vertical-align: middle;
-
-                                                .section-heading h2 {
-                                                  margin: 0;
-                                                  font-size: 1.4rem;
-                                                  letter-spacing: -0.01em;
-                                                }
-
-                                                .bot-sub {
-                                                  font-size: 0.78rem;
-                                                  color: var(--discord-muted);
-
-                                                  .module-grid {
-                                                    display: grid;
-                                                    grid-template-columns: repeat(2, 1fr);
-                                                    gap: 1rem;
-                                                  }
-
-                                                  .discord-embed {
-                                                    background: var(--discord-card);
-                                                    border-left: 4px solid #7a1212;
-                                                    border-radius: 6px;
-                                                    padding: 0.75rem 0.85rem;
-                                                    margin-bottom: 0.65rem;
-
-                                                    .module-card {
-                                                      background: var(--surface);
-                                                      border: 1px solid var(--border);
-                                                      border-radius: var(--radius);
-                                                      padding: 1.25rem 1.3rem;
-                                                    }
-
-                                                    .discord-embed:last-child {
-                                                      margin-bottom: 0;
-
-                                                      .module-head {
-                                                        display: flex;
-                                                        align-items: center;
-                                                        gap: 0.65rem;
-                                                        margin-bottom: 0.5rem;
-                                                      }
-
-                                                      .embed-title {
-                                                        .module-id {
-                                                          font-family: var(--mono);
-                                                          font-size: 0.76rem;
-                                                          font-weight: 700;
-                                                          font-size: 0.9rem;
-                                                          margin-bottom: 0.25rem;
-                                                          padding: 0.16rem 0.42rem;
-                                                          border-radius: 4px;
-                                                          background: var(--accent-soft);
-                                                          color: var(--accent-text);
-                                                          border: 1px solid var(--border);
-                                                        }
-
-                                                        .embed-desc {
-                                                          margin: 0 0 0.35rem;
-                                                          font-size: 0.83rem;
-                                                          color: #dbdee1;
-
-                                                          .module-card h3 {
-                                                            margin: 0;
-                                                            font-size: 1.08rem;
-                                                          }
-
-                                                          .embed-meta {
-                                                            font-size: 0.75rem;
-                                                            color: var(--discord-muted);
-
-                                                            .module-card p {
-                                                              margin: 0 0 0.85rem;
-                                                              color: var(--muted);
-                                                              font-size: 0.93rem;
-                                                            }
-
-                                                            .discord-embed code {
-                                                              background: rgba(255, 255, 255, 0.1);
-                                                              color: #fff;
-
-                                                              .tech-list {
-                                                                margin: 0;
-                                                                padding-left: 1.15rem;
-                                                                display: flex;
-                                                                flex-direction: column;
-                                                                gap: 0.4rem;
-                                                                font-size: 0.91rem;
-                                                              }
-
-                                                              /* Highlights bar */
-                                                              .highlights {
-                                                                padding: 0.25rem 0 2rem;
-                                                              }
-
-                                                              .highlights-grid {
-
-                                                                /* Documentation Layout (Commands / Setup / Invite) */
-                                                                .docs-layout {
-                                                                  display: grid;
-                                                                  grid-template-columns: repeat(3, 1fr);
-                                                                  gap: 0.85rem;
-                                                                  grid-template-columns: 230px minmax(0, 1fr);
-                                                                  gap: 2.25rem;
-                                                                  padding-top: 2rem;
-                                                                  padding-bottom: 3.5rem;
-                                                                  align-items: start;
-                                                                }
-
-                                                                .highlight-item {
-                                                                  .docs-sidebar {
-                                                                    position: sticky;
-                                                                    top: 78px;
-                                                                    background: var(--surface);
-                                                                    border: 1px solid var(--border);
-                                                                    border-radius: var(--radius);
-                                                                    padding: 0.95rem 1rem;
-                                                                    display: flex;
-                                                                    flex-direction: column;
-                                                                    gap: 0.25rem;
-                                                                    padding: 0.9rem;
-                                                                  }
-
-                                                                  .highlight-item strong {
-                                                                    color: var(--maroon);
-                                                                    font-size: 0.95rem;
-
-                                                                    .docs-sidebar-title {
-                                                                      font-family: var(--mono);
-                                                                      font-size: 0.74rem;
-                                                                      text-transform: uppercase;
-                                                                      letter-spacing: 0.06em;
-                                                                      color: var(--muted);
-                                                                      margin-bottom: 0.6rem;
-                                                                      padding-bottom: 0.45rem;
-                                                                      border-bottom: 1px solid var(--border);
-                                                                    }
-
-                                                                    .highlight-item span {
-                                                                      color: var(--muted);
-                                                                      font-size: 0.89rem;
-
-                                                                      .docs-toc {
-                                                                        display: flex;
-                                                                        flex-direction: column;
-                                                                        gap: 0.2rem;
-                                                                      }
-
-                                                                      /* Sections */
-                                                                      .section {
-                                                                        padding: 3rem 0;
-
-                                                                        .docs-toc a {
-                                                                          text-decoration: none;
-                                                                          color: var(--muted);
-                                                                          font-size: 0.88rem;
-                                                                          padding: 0.3rem 0.45rem;
-                                                                          border-radius: 4px;
-                                                                          border-left: 2px solid transparent;
-                                                                        }
-
-                                                                        .section-alt {
-
-                                                                          .docs-toc a:hover,
-                                                                          .docs-toc a.is-current {
-                                                                            color: var(--text);
-                                                                            background: var(--surface-alt);
-                                                                            border-top: 1px solid var(--border);
-                                                                            border-bottom: 1px solid var(--border);
-                                                                            border-left-color: var(--accent-text);
-                                                                          }
-
-                                                                          .section-head {
-                                                                            max-width: 680px;
-                                                                            margin-bottom: 1.75rem;
-
-                                                                            .docs-content {
-                                                                              min-width: 0;
-                                                                            }
-
-                                                                            .section-head h2 {
-                                                                              margin: 0 0 0.4rem;
-                                                                              font-size: 1.75rem;
-                                                                              letter-spacing: -0.01em;
-
-                                                                              .docs-content h1 {
-                                                                                margin: 0 0 0.6rem;
-                                                                                font-size: 1.9rem;
-                                                                                letter-spacing: -0.02em;
-                                                                              }
-
-                                                                              .section-head p {
-                                                                                margin: 0;
-
-                                                                                .docs-lead {
-                                                                                  margin: 0 0 1.75rem;
-                                                                                  color: var(--muted);
-                                                                                  font-size: 0.99rem;
-                                                                                }
-
-                                                                                .feature-grid {
-                                                                                  display: grid;
-                                                                                  grid-template-columns: repeat(2, 1fr);
-                                                                                  gap: 1.1rem;
-
-                                                                                  .doc-section {
-                                                                                    padding-top: 1.6rem;
-                                                                                    margin-top: 1.6rem;
-                                                                                    border-top: 1px solid var(--border);
-                                                                                  }
-
-                                                                                  .card {
-                                                                                    background: var(--surface);
-                                                                                    border: 1px solid var(--border);
-                                                                                    border-radius: var(--radius);
-                                                                                    padding: 1.3rem 1.35rem;
-
-                                                                                    .doc-section:first-of-type {
-                                                                                      margin-top: 0;
-                                                                                    }
-
-                                                                                    .card-tag {
-                                                                                      font-size: 0.75rem;
-                                                                                      font-weight: 700;
-                                                                                      text-transform: uppercase;
-                                                                                      letter-spacing: 0.04em;
-                                                                                      color: var(--maroon);
-                                                                                      margin-bottom: 0.35rem;
-
-                                                                                      .doc-section h2 {
-                                                                                        margin: 0 0 0.65rem;
-                                                                                        font-size: 1.25rem;
-                                                                                        letter-spacing: -0.01em;
-                                                                                      }
-
-                                                                                      .card h3 {
-                                                                                        margin: 0 0 0.45rem;
-                                                                                        font-size: 1.18rem;
-                                                                                      }
-
-                                                                                      .card p {
-                                                                                        margin: 0 0 0.85rem;
-
-                                                                                        .doc-section>p {
-                                                                                          margin: 0 0 0.9rem;
-                                                                                          color: var(--muted);
-                                                                                          font-size: 0.95rem;
-                                                                                        }
-
-                                                                                        .card ul {
-                                                                                          margin: 0;
-                                                                                          padding-left: 1.15rem;
-
-                                                                                          .doc-steps {
-                                                                                            margin: 0 0 1rem;
-                                                                                            padding-left: 1.3rem;
-                                                                                            display: flex;
-                                                                                            flex-direction: column;
-                                                                                            gap: 0.45rem;
-                                                                                            gap: 0.55rem;
-                                                                                          }
-
-                                                                                          .callout {
-                                                                                            background: var(--surface);
-                                                                                            border: 1px solid var(--border);
-                                                                                            border-left: 3px solid var(--accent-text);
-                                                                                            border-radius: var(--radius);
-                                                                                            padding: 0.9rem 1rem;
-                                                                                            font-size: 0.92rem;
-                                                                                          }
-
-                                                                                          /* Command Tabs */
-                                                                                          .cmd-tabs {
-                                                                                            .callout ul {
-                                                                                              margin: 0.5rem 0 0;
-                                                                                              padding-left: 1.2rem;
-                                                                                              display: flex;
-                                                                                              flex-wrap: wrap;
-                                                                                              gap: 0.5rem;
-                                                                                              margin-bottom: 1rem;
-                                                                                              flex-direction: column;
-                                                                                              gap: 0.35rem;
-                                                                                            }
-
-                                                                                            .cmd-tab {
-                                                                                              font: inherit;
-                                                                                              font-size: 0.9rem;
-                                                                                              font-weight: 600;
-                                                                                              padding: 0.48rem 0.9rem;
-                                                                                              border-radius: 999px;
-
-                                                                                              .doc-note {
-                                                                                                margin-top: 0.8rem;
-                                                                                                font-size: 0.89rem;
-                                                                                                color: var(--muted);
-                                                                                              }
-
-                                                                                              .table-wrap {
-                                                                                                overflow-x: auto;
-                                                                                                border: 1px solid var(--border);
-                                                                                                border-radius: var(--radius);
-                                                                                                background: var(--surface);
-                                                                                                color: var(--text);
-                                                                                                cursor: pointer;
-                                                                                              }
-
-                                                                                              .cmd-tab:hover {
-                                                                                                border-color: var(--maroon);
-                                                                                                color: var(--maroon);
-
-                                                                                                .doc-table {
-                                                                                                  width: 100%;
-                                                                                                  border-collapse: collapse;
-                                                                                                  font-size: 0.9rem;
-                                                                                                }
-
-                                                                                                .cmd-tab.is-active {
-                                                                                                  background: var(--maroon);
-                                                                                                  border-color: var(--maroon);
-                                                                                                  color: #fff;
-
-                                                                                                  .doc-table th,
-                                                                                                  .doc-table td {
-                                                                                                    text-align: left;
-                                                                                                    padding: 0.65rem 0.8rem;
-                                                                                                    border-bottom: 1px solid var(--border);
-                                                                                                    vertical-align: top;
-                                                                                                  }
-
-                                                                                                  .cmd-panels {
-                                                                                                    background: var(--surface);
-                                                                                                    border: 1px solid var(--border);
-                                                                                                    border-radius: var(--radius);
-                                                                                                    padding: 0.35rem 1.1rem;
-
-                                                                                                    .doc-table th {
-                                                                                                      font-family: var(--mono);
-                                                                                                      font-size: 0.74rem;
-                                                                                                      text-transform: uppercase;
-                                                                                                      letter-spacing: 0.05em;
-                                                                                                      color: var(--muted);
-                                                                                                      background: var(--surface-alt);
-                                                                                                    }
-
-                                                                                                    .cmd-row {
-                                                                                                      display: grid;
-                                                                                                      grid-template-columns: minmax(175px, 230px) 1fr;
-                                                                                                      gap: 0.75rem 1.25rem;
-                                                                                                      padding: 0.78rem 0;
-                                                                                                      border-bottom: 1px solid var(--border);
-                                                                                                      align-items: baseline;
-
-                                                                                                      .doc-table tr:last-child td {
-                                                                                                        border-bottom: 0;
-                                                                                                      }
-
-                                                                                                      .cmd-row:last-child {
-                                                                                                        border-bottom: 0;
-
-                                                                                                        .doc-table td:first-child {
-                                                                                                          white-space: nowrap;
-                                                                                                        }
-
-                                                                                                        .cmd-row code {
-                                                                                                          justify-self: start;
-
-                                                                                                          .perm-badge {
-                                                                                                            display: inline-block;
-                                                                                                            font-family: var(--mono);
-                                                                                                            font-size: 0.73rem;
-                                                                                                            font-weight: 600;
-                                                                                                            padding: 0.14rem 0.45rem;
-                                                                                                            border-radius: 4px;
-                                                                                                            white-space: nowrap;
-                                                                                                          }
-
-                                                                                                          .cmd-row span {
-                                                                                                            color: var(--muted);
-                                                                                                            font-size: 0.94rem;
-
-                                                                                                            .perm-any {
-                                                                                                              background: var(--badge-any-bg);
-                                                                                                              color: var(--badge-any-text);
-                                                                                                            }
-
-                                                                                                            /* Setup Steps & CTA Banner */
-                                                                                                            .steps-grid {
-                                                                                                              display: grid;
-                                                                                                              grid-template-columns: repeat(3, 1fr);
-                                                                                                              gap: 1rem;
-                                                                                                              margin-bottom: 1.75rem;
-
-                                                                                                              .perm-dm {
-                                                                                                                background: var(--badge-dm-bg);
-                                                                                                                color: var(--badge-dm-text);
-                                                                                                              }
-
-                                                                                                              .step-card {
-                                                                                                                background: var(--surface);
-
-                                                                                                                .perm-admin {
-                                                                                                                  background: var(--badge-admin-bg);
-                                                                                                                  color: var(--badge-admin-text);
-                                                                                                                }
-
-                                                                                                                .perm-owner {
-                                                                                                                  background: var(--badge-owner-bg);
-                                                                                                                  color: var(--badge-owner-text);
-                                                                                                                }
-
-                                                                                                                .code-block {
-                                                                                                                  background: var(--pre-bg);
-                                                                                                                  color: var(--pre-text);
-                                                                                                                  border: 1px solid var(--border);
-                                                                                                                  border-radius: var(--radius);
-                                                                                                                  padding: 1.2rem;
-                                                                                                                  padding: 0.85rem 1rem;
-                                                                                                                  overflow-x: auto;
-                                                                                                                  margin: 0.75rem 0 1rem;
-                                                                                                                }
-
-                                                                                                                .step-num {
-                                                                                                                  width: 30px;
-                                                                                                                  height: 30px;
-                                                                                                                  border-radius: 50%;
-                                                                                                                  background: var(--maroon);
-                                                                                                                  color: #fff;
-                                                                                                                  font-weight: 700;
-                                                                                                                  display: inline-flex;
-                                                                                                                  align-items: center;
-                                                                                                                  justify-content: center;
-                                                                                                                  margin-bottom: 0.7rem;
-                                                                                                                  font-size: 0.9rem;
-
-                                                                                                                  .code-block pre {
-                                                                                                                    margin: 0;
-                                                                                                                    font-family: var(--mono);
-                                                                                                                    font-size: 0.84rem;
-                                                                                                                    line-height: 1.5;
-                                                                                                                  }
-
-                                                                                                                  .step-card h3 {
-                                                                                                                    margin: 0 0 0.4rem;
-                                                                                                                    font-size: 1.06rem;
-
-                                                                                                                    .code-block code {
-                                                                                                                      background: transparent;
-                                                                                                                      border: 0;
-                                                                                                                      padding: 0;
-                                                                                                                      color: inherit;
-                                                                                                                    }
-
-                                                                                                                    .step-card p {
-                                                                                                                      margin: 0;
-
-                                                                                                                      .invite-panel {
-                                                                                                                        background: var(--surface);
-                                                                                                                        border: 1px solid var(--border);
-                                                                                                                        border-radius: var(--radius);
-                                                                                                                        padding: 1.15rem;
-                                                                                                                      }
-
-                                                                                                                      .invite-panel-desc {
-                                                                                                                        margin: 0 0 1rem;
-                                                                                                                        color: var(--muted);
-                                                                                                                        font-size: 0.93rem;
-                                                                                                                      }
-
-                                                                                                                      .cta-banner {
-                                                                                                                        background: linear-gradient(135deg, var(--maroon), var(--maroon-dark));
-                                                                                                                        color: #fff;
-                                                                                                                        border-radius: 14px;
-                                                                                                                        padding: 1.5rem 1.75rem;
-
-                                                                                                                        .shortlink-box {
-                                                                                                                          display: flex;
-                                                                                                                          flex-wrap: wrap;
-                                                                                                                          align-items: center;
-                                                                                                                          justify-content: space-between;
-                                                                                                                          gap: 1.25rem;
-                                                                                                                          flex-wrap: wrap;
-                                                                                                                          gap: 0.65rem;
-                                                                                                                          padding: 0.7rem 0.85rem;
-                                                                                                                          background: var(--surface);
-                                                                                                                          border: 1px solid var(--border);
-                                                                                                                          border-radius: var(--radius);
-                                                                                                                        }
-
-                                                                                                                        .cta-banner h3 {
-                                                                                                                          margin: 0 0 0.25rem;
-                                                                                                                          font-size: 1.3rem;
-
-                                                                                                                          .copy-status {
-                                                                                                                            font-family: var(--mono);
-                                                                                                                            font-size: 0.8rem;
-                                                                                                                            color: var(--ok-text);
-                                                                                                                          }
-
-                                                                                                                          .cta-banner p {
-                                                                                                                            margin: 0;
-                                                                                                                            color: rgba(255, 255, 255, 0.88);
-                                                                                                                            font-size: 0.95rem;
-                                                                                                                          }
-
-                                                                                                                          .cta-banner a:not(.btn) {
-                                                                                                                            color: #fff;
-                                                                                                                            font-weight: 600;
-                                                                                                                          }
-
-                                                                                                                          /* Footer */
-                                                                                                                          .site-footer {
-                                                                                                                            border-top: 1px solid var(--border);
-                                                                                                                            background: var(--surface);
-                                                                                                                            padding: 1.35rem 0;
-                                                                                                                            font-size: 0.9rem;
-                                                                                                                            color: var(--muted);
-                                                                                                                            padding: 1rem 0;
-                                                                                                                          }
-
-                                                                                                                          .footer-inner {
-                                                                                                                            display: flex;
-                                                                                                                            align-items: center;
-                                                                                                                            justify-content: space-between;
-                                                                                                                            gap: 1rem;
-                                                                                                                            flex-wrap: wrap;
-                                                                                                                          }
-
-                                                                                                                          .mono-meta {
-                                                                                                                            font-family: var(--mono);
-                                                                                                                            font-size: 0.78rem;
-                                                                                                                            color: var(--muted);
-                                                                                                                          }
-
-                                                                                                                          .footer-links {
-                                                                                                                            display: flex;
-                                                                                                                            gap: 1rem;
-                                                                                                                            flex-wrap: wrap;
-                                                                                                                            font-size: 0.86rem;
-                                                                                                                          }
-
-                                                                                                                          .footer-links a {
-                                                                                                                            text-decoration: none;
-                                                                                                                            color: var(--muted);
-                                                                                                                          }
-
-                                                                                                                          .footer-links a:hover {
-                                                                                                                            text-decoration: underline;
-                                                                                                                            color: var(--accent-text);
-                                                                                                                          }
-
-                                                                                                                          @media (max-width: 900px) {
-
-                                                                                                                            .hero-grid,
-                                                                                                                            .feature-grid,
-                                                                                                                            .highlights-grid,
-                                                                                                                            .steps-grid {
-                                                                                                                              @media (max-width: 920px) {
-
-                                                                                                                                .spec-strip,
-                                                                                                                                .module-grid {
-                                                                                                                                  grid-template-columns: 1fr;
-                                                                                                                                }
-
-                                                                                                                                .hero {
-                                                                                                                                  padding-top: 2.25rem;
-
-                                                                                                                                  .spec-cell {
-                                                                                                                                    border-right: 0;
-                                                                                                                                    border-bottom: 1px solid var(--border);
-                                                                                                                                  }
-
-                                                                                                                                  .spec-cell:last-child {
-                                                                                                                                    border-bottom: 0;
-                                                                                                                                  }
-
-                                                                                                                                  .docs-layout {
-                                                                                                                                    grid-template-columns: 1fr;
-                                                                                                                                    gap: 1.25rem;
-                                                                                                                                  }
-
-                                                                                                                                  .docs-sidebar {
-                                                                                                                                    position: static;
-                                                                                                                                  }
-
-                                                                                                                                  .docs-toc {
-                                                                                                                                    flex-direction: row;
-                                                                                                                                    flex-wrap: wrap;
-                                                                                                                                    gap: 0.35rem;
-                                                                                                                                  }
-                                                                                                                                }
-
-                                                                                                                                @media (max-width: 600px) {
-                                                                                                                                  .header-nav a:not(.btn) {
-                                                                                                                                    @media (max-width: 680px) {
-                                                                                                                                      .brand-sub {
-                                                                                                                                        display: none;
-                                                                                                                                      }
-
-                                                                                                                                      .cmd-row {
-                                                                                                                                        grid-template-columns: 1fr;
-                                                                                                                                        gap: 0.3rem;
-
-                                                                                                                                        .topbar-inner {
-                                                                                                                                          flex-wrap: wrap;
-                                                                                                                                          padding-top: 0.5rem;
-                                                                                                                                          padding-bottom: 0.5rem;
-                                                                                                                                        }
-
-                                                                                                                                        .topnav {
-                                                                                                                                          order: 3;
-                                                                                                                                          width: 100%;
-                                                                                                                                          border-top: 1px solid var(--border);
-                                                                                                                                          padding-top: 0.4rem;
-                                                                                                                                          overflow-x: auto;
-                                                                                                                                        }
-                                                                                                                                      }
+  .spec-cell:last-child {
+    border-bottom: 0;
+  }
+
+  .docs-layout {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+
+  .docs-sidebar {
+    position: static;
+  }
+
+  .docs-toc {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+}
+
+@media (max-width: 680px) {
+  .brand-sub {
+    display: none;
+  }
+
+  .topbar-inner {
+    flex-wrap: wrap;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .topnav {
+    order: 3;
+    width: 100%;
+    border-top: 1px solid var(--border);
+    padding-top: 0.4rem;
+    overflow-x: auto;
+  }
+}

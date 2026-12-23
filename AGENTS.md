@@ -19,7 +19,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `events.py` | Tribe Events REST fetch + calendar month/day embeds |
 | `weather.py` | NWS hourly fetch + rain/thunder threat detection (HRRR ≥ min dBZ) + Corps flag status + IEM HRRR forecast radar GIF + embeds |
 | `bus.py` | Aggie Spirit (Ride Systems) routes/stops/next ETAs + bus DM embed |
-| `certs/InCommonRSAOVSSLCA3.pem` | InCommon intermediate for Aggie Spirit TLS (server omits the chain) |
+| `certs/` | Bundled intermediate/root CA PEMs (`SSLcomTLSIssuingRSACAR1.pem`, `SSLcomTLSRSARootCA2022.pem`, `InCommonRSAOVSSLCA3.pem`) for Aggie Spirit TLS (server omits the chain) |
 | `posting.py` | Channel resolve/permissions, send + broadcast (UOD + weather channels and DM subscribers) |
 | `embeds.py` | Shared embed helpers (e.g. widen layout) |
 | `views.py` | Ephemeral UI panels (`/setup` wizard, `/uod daily`, `/uod auto`, `/weather daily`, `/weather auto`, `/sleeptime`, `/help` tabs, `/subscriptions`, `/calendar`, `/bus eta`, `/bus map`, `/bus subscribe`, `/bus unsubscribe`) |
@@ -95,7 +95,7 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 ### Data source (bus / Aggie Spirit)
 
 - Live tracker: `https://aggiespirit.ts.tamu.edu/` (Ride Systems MyRide; **no official public API**)
-- TLS: the host sends only the leaf cert (issuer **InCommon RSA OV SSL CA 3**). OpenSSL in Docker fails with `unable to get local issuer certificate` unless that intermediate is in the trust store. `bus.py` loads `certs/InCommonRSAOVSSLCA3.pem` into the session SSL context (verification stays on; do not set `ssl=False`)
+- TLS: the host sends only the leaf cert (currently issued by **SSL.com TLS Issuing RSA CA R1** → **SSL.com TLS RSA Root CA 2022**). OpenSSL in Docker fails with `unable to get local issuer certificate` unless the intermediate (and root on older Debian bundles) is in the trust store. `bus.py` loads all `certs/*.pem` files into the session SSL context (verification stays on; do not set `ssl=False`)
 - Auth (anonymous CSRF, not login/SSO): `GET /RouteMap` → cookie `.MyRide.RequestVerificationToken` + base64-decoded third arg of `RouteMap.init(...)` as `RequestVerificationToken` header; same `HTTP_HEADERS` User-Agent
 - Routes/directions: `POST /RouteMap/GetBaseData/` (live-fetched on every `/bus` route list)
 - Stops for a route direction: `POST /RouteMap/GetPatternPaths/` (`routeKeys[]`) — live-fetched whenever stops are needed
