@@ -5,34 +5,14 @@
 <section class="intro-section">
   <div class="container">
     <div class="intro-block">
-      <div class="kicker">CADETHELPER // SYSTEM OVERVIEW</div>
       <h1>Automated Corps operations &amp; campus alerts in Discord.</h1>
       <p class="intro-lead">
-        CadetHelper is a multi-server Discord bot built for Texas A&amp;M Corps of Cadets units. It delivers Uniform of the Day updates, campus rain and heat-flag alerts, Aggie Spirit bus ETAs and live route maps, and an interactive Corps calendar across guild channels and personal DMs.
+        CadetHelper is a multi-server Discord bot built for Texas A&amp;M Corps of Cadets units. It brings Uniform of the Day updates, campus weather and heat-flag alerts, Aggie Spirit bus tracking, and an interactive Corps calendar directly into server channels and personal DMs.
       </p>
       <div class="intro-actions">
         <a class="btn btn-primary" href="{{ url_for('invite_redirect') }}" target="_blank" rel="noopener noreferrer">Invite to Discord</a>
         <a class="btn btn-secondary" href="{{ url_for('setup_doc') }}">Setup Guide</a>
         <a class="btn btn-secondary" href="{{ url_for('commands_doc') }}">Command Reference</a>
-      </div>
-    </div>
-
-    <div class="spec-strip" aria-label="System specifications">
-      <div class="spec-cell">
-        <span class="spec-label">Architecture</span>
-        <span class="spec-value">Multi-guild + global DMs</span>
-      </div>
-      <div class="spec-cell">
-        <span class="spec-label">Schedule Timezone</span>
-        <span class="spec-value">Central Time (America/Chicago)</span>
-      </div>
-      <div class="spec-cell">
-        <span class="spec-label">Configuration</span>
-        <span class="spec-value">Per-server /setup &amp; Bot Admins</span>
-      </div>
-      <div class="spec-cell">
-        <span class="spec-label">Short Invite</span>
-        <span class="spec-value"><a href="{{ url_for('invite_page') }}" class="mono-link">/invite</a></span>
       </div>
     </div>
   </div>
@@ -54,9 +34,9 @@
         <p>Monitors UOD updates and broadcasts uniform embeds to configured channels whenever a change is detected.</p>
         <ul class="tech-list">
           <li>Weekday allow-lists for automatic change alerts (<code>/uod daily</code>)</li>
-          <li>Exact Central Time recurring auto-posts (<code>/uod auto</code>)</li>
+          <li>Recurring Central Time auto-posts (<code>/uod auto</code>)</li>
           <li>Instant stored view (<code>/uod show</code>) and channel post (<code>/uod announce</code>)</li>
-          <li>Personal DM notifications when the UOD differs from the 7:00 AM CT baseline</li>
+          <li>Personal DM notifications when the UOD changes from the daily baseline</li>
         </ul>
       </article>
 
@@ -69,7 +49,7 @@
         <ul class="tech-list">
           <li>Confirmation check before automatic onset broadcasts to reduce false alarms</li>
           <li>In-place edits on active alert posts when expected arrival timing shifts</li>
-          <li>3-hour campus-centered radar loop GIF on alerts and <code>/weather show</code></li>
+          <li>Campus-centered animated radar loop GIF on alerts and <code>/weather show</code></li>
           <li>Heat-index flag level with Easy / Moderate / Heavy work-rest safety rules</li>
         </ul>
       </article>
@@ -81,10 +61,10 @@
         </div>
         <p>On-demand departure estimates, live vehicle locations on route maps, and personal scheduled bus ETA DMs.</p>
         <ul class="tech-list">
-          <li>Interactive route and stop selector for next 3 live ETAs (<code>/bus eta</code>)</li>
+          <li>Interactive route and stop selector for upcoming live ETAs (<code>/bus eta</code>)</li>
           <li>Live vehicle position markers rendered on route maps (<code>/bus map</code>)</li>
-          <li>Personal weekday + Central Time DM schedules via <code>/bus subscribe</code></li>
-          <li>Supports up to 10 saved bus schedules per user across all servers</li>
+          <li>Personal weekday and Central Time DM schedules via <code>/bus subscribe</code></li>
+          <li>Save multiple personal bus schedules per user across all servers</li>
         </ul>
       </article>
 

@@ -72,7 +72,7 @@
   }
 
   const tocLinks = Array.from(document.querySelectorAll(".docs-toc a[href^='#']"));
-  if (tocLinks.length > 0 && "IntersectionObserver" in window) {
+  if (tocLinks.length > 0) {
     const sections = tocLinks
       .map((link) => {
         const id = link.getAttribute("href").slice(1);
@@ -80,28 +80,73 @@
       })
       .filter(Boolean);
 
+    if (sections.length > 0) {
       const setCurrent = (id) => {
         tocLinks.forEach((link) => {
           link.classList.toggle("is-current", link.getAttribute("href") === `#${id}`);
         });
       };
 
-      if (sections[0]) {
-        setCurrent(sections[0].id);
-      }
+      let suppressScrollUntil = 0;
 
-      const observer = new IntersectionObserver(
-        (entries) => {
-          const visible = entries
-            .filter((entry) => entry.isIntersecting)
-            .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-          if (visible[0]) {
-            setCurrent(visible[0].target.id);
+      const updateActiveFromScroll = () => {
+        if (Date.now() < suppressScrollUntil) {
+          return;
+        }
+        const doc = document.documentElement;
+        const canScroll = doc.scrollHeight > window.innerHeight + 2;
+        const atBottom =
+          canScroll &&
+          window.scrollY > 0 &&
+          window.innerHeight + window.scrollY >= doc.scrollHeight - 4;
+        if (atBottom) {
+          setCurrent(sections[sections.length - 1].id);
+          return;
+        }
+
+        const activationTop = 110;
+        let currentId = sections[0].id;
+        for (const sec of sections) {
+          if (sec.getBoundingClientRect().top <= activationTop) {
+            currentId = sec.id;
+          } else {
+            break;
           }
-        },
-        { rootMargin: "-80px 0px -65% 0px", threshold: 0.05 }
-      );
+        }
+        setCurrent(currentId);
+      };
 
-      sections.forEach((sec) => observer.observe(sec));
+      tocLinks.forEach((link) => {
+        link.addEventListener("click", () => {
+          const id = link.getAttribute("href").slice(1);
+          if (id) {
+            suppressScrollUntil = Date.now() + 700;
+            setCurrent(id);
+          }
+        });
+      });
+
+      let rafPending = false;
+      const scheduleUpdate = () => {
+        if (rafPending) {
+          return;
+        }
+        rafPending = true;
+        window.requestAnimationFrame(() => {
+          rafPending = false;
+          updateActiveFromScroll();
+        });
+      };
+
+      window.addEventListener("scroll", scheduleUpdate, { passive: true });
+      window.addEventListener("resize", scheduleUpdate, { passive: true });
+
+      const initialHash = window.location.hash ? window.location.hash.slice(1) : "";
+      if (initialHash && sections.some((sec) => sec.id === initialHash)) {
+        setCurrent(initialHash);
+      } else {
+        updateActiveFromScroll();
+      }
     }
-  }) ();
+  }
+})();
