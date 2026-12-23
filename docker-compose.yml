@@ -28,7 +28,22 @@ services:
       - 1.1.1.1
     ports:
       # Keep in sync with admin_port.ADMIN_PORT
-      - "8765:8765"
+      - "8010:8010"
     volumes:
       - ./data:/app/data
     command: ["python", "admin_web.py"]
+
+  site:
+    build: .
+    container_name: cadet-helper-site
+    restart: unless-stopped
+    environment:
+      # Reachable via published port / Cloudflare Tunnel (local runs still default to 127.0.0.1).
+      SITE_BIND: "0.0.0.0"
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    ports:
+      # Keep in sync with site_port.SITE_PORT
+      - "8011:8011"
+    command: ["python", "site_web.py"]

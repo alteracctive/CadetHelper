@@ -39,6 +39,9 @@ It does **not** scrape authenticated intranet pages or handle SSO/login cookies.
 | `admin_web.py` | Entry point for the local admin dashboard (separate process from the Discord bot) |
 | `admin_port.py` | Listen port for the admin dashboard (`ADMIN_PORT`; change here only) |
 | `admin_app/` | Flask UI tabs: Dashboard / Guild / Subscriber / Data / Actions / Logs |
+| `site_web.py` | Entry point for the public landing page & `/invite` redirect (separate process/container) |
+| `site_port.py` | Listen port (`SITE_PORT`, `8011`) and `DISCORD_INVITE_URL` for the public site |
+| `site_app/` | Public Flask landing page (`/`), `/invite` 302 redirect, and `/healthz` |
 | `data/global.json` | Shared runtime state: `last_known_uod`, `last_weather_threat`, `first_uod_of_day`, `last_uod_poll_at` / `last_weather_poll_at` (gitignored). `last_weather_threat` may include `confirm_pending` / `confirm_first_seen_at` while waiting for a second HRRR check |
 | `data/calendar.json` | Cached Corps calendar months (gitignored). Created on first `/calendar` use |
 | `data/calendar_keywords.json` | System title→emoji keyword rules for calendar list/day buttons (gitignored). Seeded with defaults on first access; edited via Actions → Calendar |
@@ -265,13 +268,13 @@ ADMIN_PASSWORD=...
 
 There is **no** `CHANNEL_ID` env var. Channels are chosen with `/setup` per server (default channel; optional UOD/weather overrides). No weather API key is required.
 
-The local admin dashboard (`python admin_web.py`) requires `ADMIN_PASSWORD`. It binds to `127.0.0.1` by default; set `ADMIN_BIND=0.0.0.0` when running in Docker so the published port works. The listen port is set in `admin_port.py` (`ADMIN_PORT`, default **8765** — keep `EXPOSE` / compose port mapping in sync). Optional `ADMIN_SESSION_SECRET` overrides the Flask session signing key (otherwise derived from `ADMIN_PASSWORD`).
+The local admin dashboard (`python admin_web.py`) requires `ADMIN_PASSWORD`. It binds to `127.0.0.1` by default; set `ADMIN_BIND=0.0.0.0` when running in Docker so the published port works. The listen port is set in `admin_port.py` (`ADMIN_PORT`, default **8010** — keep `EXPOSE` / compose port mapping in sync). Optional `ADMIN_SESSION_SECRET` overrides the Flask session signing key (otherwise derived from `ADMIN_PASSWORD`).
 
 Tabs: **Dashboard** (uptime, 24h action count, merged UOD, weather with flag/temp/confirming, live next-fetch countdown timers, usage graph), **Guild** (list with per-server 24h activity graphs + editors; detail usage chart at page end), **Subscriber** (list + block DMs; detail usage chart at page end), **Data** (`data/` tree browser), **Actions** (bus map cache clear, Calendar invalidate + emoji keyword CRUD, UOD update + poll settings, Weather radar refresh + poll/range/alert-window/min-dBZ/double-check settings, Watching activity + optional 2h UOD/weather overrides), **Logs** (live bot + website logs via SSE).
 
 The dashboard shares `data/` with the bot. Discord-facing Actions enqueue into `data/admin_commands.json`; `PollingCog.check_admin_commands` (every 5s) applies them. **Polling settings** (Actions → UOD update / Weather) persist in `bot_profile.json` and queue `apply_polling_settings` so the bot can fetch immediately on the next 1-minute tick. Weather **range** (`weather_threat_range_miles`, 0.25–5 mi, 0.25 steps), **alert window** (`weather_lookahead_minutes`, 15–120 min, 15-minute steps), and **minimum reflectivity** (`weather_min_dbz`, 10–40 dBZ, 5 dBZ steps, default **20**) are sliders on that Weather form. Weather **double-check confirm** (`weather_confirm_double_check`, default on) is in that same Weather form. **Activity overrides** (Actions → Bot activity): optional checkboxes for UOD change (`Watching new UOD: {title}`) and weather onset (`Watching` the precip expected-start text, **refreshed** when later polls change that timing). Each override lasts **2 hours**, then presence returns to the normal activity name. If both would apply, **UOD wins**. Usage graphs read `data/metrics.jsonl` (slash commands as `user`, plus channel/DM sends tagged `automated` vs `user`). Radar GIF cache is `data/cache/radar.gif` (written whenever `fetch_radar_map_gif` succeeds; used on Discord weather posts).
 
-Docker Compose runs the bot and admin as separate services sharing `./data`. Still run **only one** Discord bot process per token (local **or** the `discord-bot` service, not both).
+Docker Compose runs the bot, admin dashboard, and public landing site as separate services (`discord-bot` + `admin` share `./data`; `site` serves `/` and `/invite` on port `8011` without secrets or `./data`). Still run **only one** Discord bot process per token (local **or** the `discord-bot` service, not both).
 
 ## Local run
 
@@ -283,7 +286,10 @@ pip install -r requirements.txt
 python bot.py
 # optional, separate terminal:
 python admin_web.py
-# open http://127.0.0.1:8765
+# open http://127.0.0.1:8010
+# optional public landing page + /invite redirect:
+python site_web.py
+# open http://127.0.0.1:8011
 ```
 
 ## Rules for agents

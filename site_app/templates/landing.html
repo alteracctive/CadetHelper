@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CadetHelper — Texas A&amp;M Corps of Cadets Discord Bot</title>
+  <meta name="description" content="Automated Uniform of the Day updates, campus rain &amp; thunder radar alerts, Aggie Spirit live bus ETAs &amp; maps, and Corps events calendar for Discord.">
+  <meta property="og:title" content="CadetHelper — Texas A&amp;M Corps of Cadets Discord Bot">
+  <meta property="og:description" content="Uniform of the Day updates, campus weather radar alerts, Aggie Spirit bus tracking, and the Corps calendar in your Discord server and DMs.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23500000'/%3E%3Cpath d='M32 11l17 7v14c0 11.4-7.3 19.6-17 22-9.7-2.4-17-10.6-17-22V18l17-7z' fill='none' stroke='%23ffffff' stroke-width='4' stroke-linejoin='round'/%3E%3Cpath d='M25 32l5 5 10-11' fill='none' stroke='%23ffffff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  <script src="{{ url_for('static', filename='site.js') }}" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">CH</span>
+        <span class="brand-text">
+          <strong>CadetHelper</strong>
+          <span>Texas A&amp;M Corps Discord Bot</span>
+        </span>
+      </a>
+      <nav class="header-nav" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#commands">Commands</a>
+        <a href="#setup">Setup</a>
+        <a class="btn btn-sm btn-primary" href="/invite" target="_blank" rel="noopener noreferrer">Invite Bot</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">Multi-server Discord Bot · Central Time</div>
+          <h1>Everything your outfit needs in one Discord bot.</h1>
+          <p class="lead">
+            CadetHelper monitors the Texas A&amp;M Corps of Cadets Uniform of the Day, campus rain &amp; thunder radar with heat-index flags, Aggie Spirit bus ETAs &amp; live maps, and the Corps events calendar—delivered cleanly to your server channels and personal DMs.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-lg btn-primary" href="{{ invite_url }}" target="_blank" rel="noopener noreferrer">
+              Add CadetHelper to Discord
+            </a>
+            <a class="btn btn-lg btn-ghost" href="#features">See what it does</a>
+          </div>
+          <div class="shortlink-bar" aria-label="Short invite link">
+            <span class="shortlink-label">Short invite link</span>
+            <code class="shortlink-url" id="short-invite-url">/invite</code>
+            <button type="button" class="btn btn-sm btn-secondary" id="copy-invite-btn" data-path="/invite">Copy link</button>
+            <span class="copy-status" id="copy-invite-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <aside class="hero-preview" aria-label="Sample Discord embed previews">
+          <div class="discord-card">
+            <div class="discord-card-header">
+              <span class="bot-avatar" aria-hidden="true">CH</span>
+              <div>
+                <div class="bot-name">CadetHelper <span class="bot-tag">APP</span></div>
+                <div class="bot-sub">Automated server &amp; DM alerts</div>
+              </div>
+            </div>
+            <div class="discord-embed">
+              <div class="embed-title">Uniform of the Day Update</div>
+              <p class="embed-desc">Current UOD: <strong>Class B (Summer)</strong></p>
+              <div class="embed-meta">Watches <code>cadets.tamu.edu</code> · Auto schedules &amp; 7 AM CT DM baseline</div>
+            </div>
+            <div class="discord-embed">
+              <div class="embed-title">Weather Alert — Texas A&amp;M · Next 2 Hours</div>
+              <p class="embed-desc">
+                HRRR campus reflectivity + NWS outlook + <strong>Corps Heat-Index Flag</strong> work/rest rules + 3-hour animated radar GIF.
+              </p>
+              <div class="embed-meta">Double-check confirmed · Auto-edits expected arrival time</div>
+            </div>
+            <div class="discord-embed">
+              <div class="embed-title">Aggie Spirit · Corps Calendar</div>
+              <p class="embed-desc">
+                Next 3 live ETAs with bus positions on route maps, plus interactive monthly &amp; daily Corps event browsing.
+              </p>
+              <div class="embed-meta"><code>/bus eta</code> · <code>/bus map</code> · <code>/calendar</code> · <code>/subscriptions</code></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="highlights">
+      <div class="container highlights-grid">
+        <div class="highlight-item">
+          <strong>Per-Server Configuration</strong>
+          <span>Dedicated setup wizard, separate UOD &amp; weather channels, weekday filters, and quiet hours.</span>
+        </div>
+        <div class="highlight-item">
+          <strong>Personal DM Alerts</strong>
+          <span>Use <code>/subscriptions</code> in any server or directly in DMs for UOD, weather, and bus alerts.</span>
+        </div>
+        <div class="highlight-item">
+          <strong>No TAMU Login Required</strong>
+          <span>Uses public Corps WordPress/Tribe feeds, NWS, IEM HRRR, Corps WX, and Aggie Spirit endpoints.</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>What CadetHelper Can Do</h2>
+          <p>Built specifically for Texas A&amp;M outfits, squads, and cadets—balancing automated server broadcasts with opt-in personal notifications.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="card">
+            <div class="card-tag">UOD Monitoring</div>
+            <h3>Uniform of the Day Updates</h3>
+            <p>Polls the public Corps UOD page and broadcasts an Aggie-maroon embed whenever the uniform image changes.</p>
+            <ul>
+              <li><strong>Weekday &amp; auto schedules:</strong> Pick allowed change-alert days (<code>/uod daily</code>) and exact Central Time posts (<code>/uod auto</code>).</li>
+              <li><strong>On-demand views:</strong> <code>/uod show</code> privately or <code>/uod announce</code> in-channel without waiting for a poll.</li>
+              <li><strong>Smart DM baseline:</strong> <code>/uod subscribe</code> only DMs you when the UOD changes from the 7:00 AM CT first-of-day uniform.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card-tag">Campus Weather</div>
+            <h3>Rain, Radar &amp; Heat-Index Flags</h3>
+            <p>Combines NWS hourly forecasts with Iowa State IEM HRRR simulated reflectivity centered on Texas A&amp;M main campus.</p>
+            <ul>
+              <li><strong>Confirmed onset alerts:</strong> Uses HRRR reflectivity double-checks to reduce false alarms and edits expected arrival times in place.</li>
+              <li><strong>Animated radar loop:</strong> Attaches a 3-hour campus-centered radar GIF on alerts and <code>/weather show</code>.</li>
+              <li><strong>Corps WX safety rules:</strong> Displays the current heat-index flag (Green through Black Flag) with Easy / Moderate / Heavy work-rest ratios.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card-tag">Transit Tracker</div>
+            <h3>Aggie Spirit Live Bus ETAs &amp; Maps</h3>
+            <p>Fetches live routes, stops, vehicle positions, and next 3 departure estimates directly from Aggie Spirit.</p>
+            <ul>
+              <li><strong>Live route maps:</strong> <code>/bus eta</code> and <code>/bus map</code> overlay active bus markers on cached route maps with one-click Refresh.</li>
+              <li><strong>Scheduled ETA DMs:</strong> <code>/bus subscribe</code> lets you pick a route, direction, stop, weekdays, and Central Time for automatic morning or class-time DMs.</li>
+              <li><strong>Multiple routes:</strong> Save up to 10 personal bus schedules across servers and manage them in <code>/subscriptions</code>.</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card-tag">Corps Schedule &amp; Controls</div>
+            <h3>Calendar, Quiet Hours &amp; Bot Admins</h3>
+            <p>Interactive month and day calendar browsing plus clean multi-server moderation controls.</p>
+            <ul>
+              <li><strong>Corps calendar:</strong> <code>/calendar</code> renders a mini-calendar with event-day buttons, emoji tags, and optional keyword filtering.</li>
+              <li><strong>Per-server overlays:</strong> <code>/calendar_admin</code> lets server managers add custom outfit events or hide/customize Corps events locally.</li>
+              <li><strong>Sleeptime &amp; delegation:</strong> <code>/sleeptime</code> pauses automatic alerts during quiet hours, and <code>/setup</code> lets Manage Server delegate Bot Admins.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="commands" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2>Slash Command Guide</h2>
+          <p>Browse commands by category. Personal commands work right away; server automation unlocks after an admin runs <code>/setup</code>.</p>
+        </div>
+
+        <div class="cmd-tabs" role="tablist" aria-label="Command categories">
+          <button type="button" class="cmd-tab is-active" role="tab" aria-selected="true" data-tab="uod">UOD</button>
+          <button type="button" class="cmd-tab" role="tab" aria-selected="false" data-tab="weather">Weather</button>
+          <button type="button" class="cmd-tab" role="tab" aria-selected="false" data-tab="bus">Bus</button>
+          <button type="button" class="cmd-tab" role="tab" aria-selected="false" data-tab="calendar">Calendar</button>
+          <button type="button" class="cmd-tab" role="tab" aria-selected="false" data-tab="general">Personal &amp; Utility</button>
+          <button type="button" class="cmd-tab" role="tab" aria-selected="false" data-tab="admin">Server Admin</button>
+        </div>
+
+        <div class="cmd-panels">
+          <div class="cmd-panel is-active" role="tabpanel" data-panel="uod">
+            <div class="cmd-list">
+              <div class="cmd-row"><code>/uod show</code><span>Privately view the currently stored Uniform of the Day.</span></div>
+              <div class="cmd-row"><code>/uod announce</code><span>Post the stored Uniform of the Day into the current channel.</span></div>
+              <div class="cmd-row"><code>/uod subscribe</code><span>Opt in or out of global UOD change DMs (compares against 7 AM CT baseline).</span></div>
+              <div class="cmd-row"><code>/uod channel</code><span>Admin: set the default channel or UOD channel override.</span></div>
+              <div class="cmd-row"><code>/uod enable</code><span>Admin: toggle automatic UOD image-change broadcasts.</span></div>
+              <div class="cmd-row"><code>/uod daily</code><span>Admin: choose which weekdays allow automatic UOD change alerts.</span></div>
+              <div class="cmd-row"><code>/uod auto</code><span>Admin: schedule Central Time auto-post times independent of daily filters.</span></div>
+              <div class="cmd-row"><code>/uod_forced</code><span>Admin: fetch live UOD from the Corps site now and broadcast if changed.</span></div>
+            </div>
+          </div>
+
+          <div class="cmd-panel" role="tabpanel" data-panel="weather" hidden>
+            <div class="cmd-list">
+              <div class="cmd-row"><code>/weather show</code><span>Live campus outlook, Corps heat-index flag + safety rules, and 3-hour radar GIF.</span></div>
+              <div class="cmd-row"><code>/weather subscribe</code><span>Opt in or out of global campus rain/thunder alert DMs.</span></div>
+              <div class="cmd-row"><code>/weather enable</code><span>Admin: turn campus rain/thunder alerts on or off for this server.</span></div>
+              <div class="cmd-row"><code>/weather channel</code><span>Admin: set a dedicated weather channel override.</span></div>
+              <div class="cmd-row"><code>/weather daily</code><span>Admin: choose which weekdays allow automatic weather threat alerts.</span></div>
+              <div class="cmd-row"><code>/weather auto</code><span>Admin: schedule recurring Central Time weather outlook posts.</span></div>
+              <div class="cmd-row"><code>/weather_alert</code><span>Admin: post a live campus weather alert embed + radar GIF to this server.</span></div>
+            </div>
+          </div>
+
+          <div class="cmd-panel" role="tabpanel" data-panel="bus" hidden>
+            <div class="cmd-list">
+              <div class="cmd-row"><code>/bus eta</code><span>Pick a route and stop for the next 3 live ETAs and a live vehicle map.</span></div>
+              <div class="cmd-row"><code>/bus map</code><span>View live Aggie Spirit bus locations on any route map.</span></div>
+              <div class="cmd-row"><code>/bus subscribe</code><span>Schedule personal weekday + Central Time DM alerts for a stop (up to 10).</span></div>
+              <div class="cmd-row"><code>/bus unsubscribe</code><span>Remove one of your saved Aggie Spirit bus DM schedules.</span></div>
+              <div class="cmd-row"><code>/bus_forced</code><span>Admin: clear cached route-map PNGs and live-fetch the route list.</span></div>
+            </div>
+          </div>
+
+          <div class="cmd-panel" role="tabpanel" data-panel="calendar" hidden>
+            <div class="cmd-list">
+              <div class="cmd-row"><code>/calendar</code><span>Interactive monthly and daily Corps events browser with optional <code>keywords</code> filter.</span></div>
+              <div class="cmd-row"><code>/calendar_admin</code><span>Admin: add, edit, or hide events on this server's local calendar overlay.</span></div>
+              <div class="cmd-row"><code>/calendar_forced</code><span>Admin: mark cached calendar months stale so the next view re-fetches.</span></div>
+            </div>
+          </div>
+
+          <div class="cmd-panel" role="tabpanel" data-panel="general" hidden>
+            <div class="cmd-list">
+              <div class="cmd-row"><code>/subscriptions</code><span>Unified personal panel for UOD, weather, and bus DMs (works in servers and bot DMs).</span></div>
+              <div class="cmd-row"><code>/help</code><span>Tabbed in-Discord command reference.</span></div>
+              <div class="cmd-row"><code>/link</code><span>Quick links to <code>cadets.tamu.edu</code> and <code>corpsapps.tamu.edu</code>.</span></div>
+              <div class="cmd-row"><code>/ping</code><span>Check WebSocket and round-trip latency.</span></div>
+              <div class="cmd-row"><code>/uptime</code><span>See how long CadetHelper has been online.</span></div>
+            </div>
+          </div>
+
+          <div class="cmd-panel" role="tabpanel" data-panel="admin" hidden>
+            <div class="cmd-list">
+              <div class="cmd-row"><code>/setup</code><span>Step-by-step wizard: Bot Admins → Default Channel → UOD → Weather → Sleeptime.</span></div>
+              <div class="cmd-row"><code>/sleeptime</code><span>Set Central Time quiet hours (including overnight windows) that pause automatic server posts.</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Ready in Under Two Minutes</h2>
+          <p>Invite CadetHelper to your outfit or unit server and configure your channels in one guided slash command.</p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <h3>Invite to Your Server</h3>
+            <p>Click <strong>Add CadetHelper to Discord</strong> or share <code class="inline-shortlink">/invite</code> with server leadership. Ensure the bot has <strong>Send Messages</strong> and <strong>Embed Links</strong> in alert channels.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <h3>Run <code>/setup</code></h3>
+            <p>A user with <strong>Manage Server</strong> runs <code>/setup</code> to appoint Bot Admins, pick the default channel, toggle UOD &amp; Weather alerts, and set optional <code>/sleeptime</code> quiet hours.</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <h3>Customize &amp; Subscribe</h3>
+            <p>Set weekday schedules with <code>/uod auto</code> or <code>/weather auto</code>, add unit events with <code>/calendar_admin</code>, and let cadets set personal alerts via <code>/subscriptions</code>.</p>
+          </div>
+        </div>
+
+        <div class="cta-banner">
+          <div>
+            <h3>Bring CadetHelper to your Discord server</h3>
+            <p>Direct invite link: <a href="/invite" target="_blank" rel="noopener noreferrer"><span class="js-full-invite-link">/invite</span></a></p>
+          </div>
+          <a class="btn btn-lg btn-white" href="{{ invite_url }}" target="_blank" rel="noopener noreferrer">
+            Invite CadetHelper
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>CadetHelper</strong> · Built for Texas A&amp;M Corps of Cadets Discord servers.
+      </div>
+      <div class="footer-links">
+        <a href="/invite" target="_blank" rel="noopener noreferrer">Invite Bot</a>
+        <a href="https://cadets.tamu.edu/" target="_blank" rel="noopener noreferrer">cadets.tamu.edu</a>
+        <a href="https://corpsapps.tamu.edu/" target="_blank" rel="noopener noreferrer">corpsapps.tamu.edu</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

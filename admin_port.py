@@ -3,4 +3,4 @@
 Change ``ADMIN_PORT`` here only — nothing else configures the web UI port.
 """
 
-ADMIN_PORT = 8765
+ADMIN_PORT = 8010
